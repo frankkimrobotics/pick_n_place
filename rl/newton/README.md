@@ -1,0 +1,374 @@
+# MyCobot Pro 630 twin in Newton 1.9: ZED + mast, batched RL teacher, student design
+
+Lives in `rl/newton/` of `frankkimrobotics/pick_n_place`; scene, drive model and limits are read from the repo root
+(`sim_robot_mjcf.py`, `realsim/`, `rim_seal.py`), which this folder does not modify.
+Python: a Newton 1.9.0 venv (warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), written `$PY` below; `LD_PRELOAD` unset.
+Developed on an NVIDIA GB10 (aarch64). Not registered in `tasks.toml` / `pnp.config` yet.
+
+Status (2026-12-22): single-box teacher (sections 2-4) and cluttered-scene teacher (sections 6-7) trained and evaluated
+with domain randomisation. Student distillation for the cluttered scene (wrist 640x480 + ZED images) is in progress and
+not in this folder yet; `distill_student.py` is the earlier single-box design and was never run.
+
+## Files
+
+| File | What |
+|---|---|
+| `mycobot_common.py` | scene: twin scene + enlarged table + back wall + ZED camera + mast; `STUDENT_CAM` (provisional resolution / FOV / crop) |
+| `zed_scene.py` | renders the ZED view with the batched camera sensor and an overview |
+| `batch_env.py` | batched env, twin limits, DR, scripted privileged expert, throughput bench |
+| `policies.py` | teacher / student networks, unbiased first-episode evaluation |
+| `train_teacher.py` | expert cloning (DAgger on the expert) then PPO on privileged state |
+| `distill_student.py` | DAgger teacher -> student. **Not run.** |
+| `render_training_video.py` | 4x4-world training-progress video, tiled ZED-view clip |
+| `batch_env_v1_limited_dr.py`, `*_v1_limited_dr.*` | first run, before the extended DR (kept for comparison) |
+
+## 1. ZED camera and mast
+
+| Quantity | Value | Source |
+|---|---|---|
+| Camera position (base frame) | (0.6014, -0.0870, 0.6772) m | `dataset_gen_zed.py`, `policy/rollout_sim_zed.py` (`ZED_CAM`) |
+| Orientation | xyaxes 0.0723 0.9968 0.0349 / -0.9062 0.0510 0.4197 | same |
+| Vertical FOV | 69.1 deg (HD720 left, fx = fy = 523 px) | same, repo `README.md` |
+| Mast | vertical pillar, radius 1 cm, ground (z = -0.12) to the camera | `realsim/mast.py` |
+| Mast in renders | hidden from camera renders, collider only | `realsim/mast.py` (alpha 0, policy trained without it) |
+| Housing | 175 x 30 x 33 mm box, 25 mm behind the pinhole, visual only | ASSUMED (ZED 2i size) |
+| Back wall | x = -0.20 m | user |
+| Table | slab x -0.20..0.95, y +-0.60, top z = 0 | this session (enlarged) |
+
+Checked: the sensor's camera position and view direction equal the values above (printed by `zed_scene.py`).
+The mast is in the batched safety filter's static world (`Kin.clearance`).
+
+## 2. Batched environment (`batch_env.py`)
+
+- `builder.replicate()` of one model, N worlds, `SolverMuJoCo`, one physics step captured as a CUDA graph.
+- Timing as in the repo: physics 2 ms, drive/command tick 10 ms, decision 100 ms (50 physics steps). Episode 150 decisions.
+- Task: suction-pick the box from the table (spawn x 0.24..0.52, y +-0.16, random yaw) and release it in the bin at (0.10, 0.40).
+  Success = sealed once, released, box inside the bin footprint, below 8 cm, speed < 0.2 m/s.
+- Action (7): joint deltas, +-2.5 deg per decision (25 deg/s), and a suction logit (> 0 = on).
+
+Twin limits, all batched torch on the GPU (no per-step readback):
+
+| Limit | Value | Where |
+|---|---|---|
+| Drive velocity clip | 50 deg/s x DR | `step`: `v_cmd` clamp |
+| Drive acceleration | 1200 deg/s^2 x DR | `v_drive` ramp |
+| Dead-time | 40 ms (DR 30-65 ms), per world | ring buffer |
+| Following-error clamp | 1.5 deg | `q_drive` clamp |
+| Torque clip | +-100 N m (PD + gravity compensation) | `joint_f` clamp |
+| Joint limits | MJCF ranges minus 2 deg | `_filter` |
+| Joint speed (filter) | 30 deg/s | `_filter` |
+| Back wall | 50 mm clearance to x = -0.20 | `_filter` + `Kin.clearance` (mesh-vertex proxies) |
+| Table / bin / mast | 10 mm clearance (+ 0.06 s x tip speed) | same |
+
+Suction: force-capped compliant attachment of the box top to the cup tip (repo constants: seal distance 12 mm, tilt 25 deg,
+relative speed 0.08 m/s, 20 N cap; spring/damper gains ASSUMED), with vacuum onset and release delays. The reaction on the
+arm is not applied (0.05 kg object).
+
+Reward: 4 x potential difference (before the first seal: -distance tip to box top; after: lift then travel to the bin),
++2 once at the first seal, +10 success, -3 drop outside the bin, -0.01 per step, small action-change and filter-block costs.
+
+### Privileged teacher observation (92)
+
+True joint q, qd, command lead (18); cup tip position and axis (6); object position, up axis, linear and angular velocity (12);
+tip-to-box-top vector and box-to-bin vector (6); seal latched / ever sealed / suction command (3); vacuum on and off timers (2);
+exact clearances to the wall and to table/bin/mast, in-bin flag (3); the two actions still in the latency pipeline (14);
+time (1); safety-filter block fraction (1); encoder bias per joint (6); 20 DR parameters (drive, joint physics, object size /
+mass / friction, suction, inference latency, encoder noise).
+
+### Student observation (design, not trained)
+
+ZED image at `STUDENT_CAM` resolution (provisional 96x54), `image_age` decisions old, plus 26-D proprioception: encoder q
+(noise, bias, 0-1 tick old), qd estimate, command lead, suction command, previous action. No object state, no seal state,
+no clearances, no DR parameters. Network: conv stack + spatial softmax (resolution-agnostic) + MLP. Planned training:
+DAgger, teacher share of worlds 1.0 / 0.5 / 0.25 / 0, labels always the teacher's action from privileged state.
+
+## 3. Domain randomisation
+
+Per world, resampled at every reset (`env.dr = True`); `env.set_dr(False)` gives the nominal column.
+"Verified" = spread printed across 4096 worlds at the start of the run (`dr_spread` line of `teacher_log.jsonl`), and for
+model fields also read back from the solver's own arrays.
+
+| Parameter | Nominal | Range | Source | Applied to | Verified |
+|---|---|---|---|---|---|
+| Start joint pose | hover over table | +-4 deg per joint | this env | both | by construction |
+| Object xy, yaw | - | x 0.24..0.52, y +-0.16, +-90 deg | `rl/env_warp.py` TABLE_X/Y | both | by construction |
+| Drive dead-time | 40 ms | 30..65 ms | `realsim/config.py` DR | both | yes |
+| Drive velocity clip | 50 deg/s | x 0.9..1.1 | `realsim/config.py` DR | both | yes |
+| Drive accel limit | 1200 deg/s^2 | x 0.75..1.15 | `realsim/config.py` DR | both | yes |
+| PD gain scale | 1 | 0.8..1.2 | `rl/env_warp.py` gain_scale | both | yes |
+| Joint armature | 0.191 | 0.15..0.23 | `realsim/config.py` DR | both | yes, solver `dof_armature` |
+| Joint damping | fitted | x 0.8..1.2 | ASSUMED | both | yes, solver `dof_damping` |
+| Joint Coulomb friction | fitted | x 0.7..1.3 | ASSUMED | both | yes, solver `dof_frictionloss` |
+| Object half size x, y | 25 mm | 15..35 mm | `dataset_gen_dr.py` box | both | yes, solver `geom_size`; rest height follows |
+| Object half size z | 20 mm | 12..30 mm | `dataset_gen_dr.py` box | both | yes |
+| Object mass | 50 g | x 0.6..1.6 | `realsim/scene_dr.py` | both | yes, solver `body_mass` |
+| Object friction | model | x 0.7..1.3 | `realsim/scene_dr.py` | both | yes, solver `geom_friction` |
+| Seal distance | 12 mm | x 0.8..1.2 | `rl/env_warp.py` | both | yes |
+| Seal speed gate | 0.08 m/s | x 0.8..1.2 | `rl/env_warp.py` | both | yes |
+| Suction stiffness | 600 N/m | x 0.8..1.2 | ASSUMED | both | yes |
+| Suction force cap | 20 N | x 0.8..1.2 | ASSUMED | both | yes |
+| Vacuum onset | 0.30 s | 0.21..0.39 s | value `realsim/config.py`, range ASSUMED | both | yes |
+| Vacuum release | 0.15 s | 0.105..0.195 s | value `realsim/config.py`, range ASSUMED | both | yes |
+| Inference / action latency | 150 ms | 110..200 ms | `realsim/config.py` DR `infer_mean` | both | yes (switch tick 1..10) |
+| Encoder noise sigma | 0 | 0..0.04 deg | ASSUMED | both (teacher also gets true q) | yes |
+| Encoder bias | 0 | +-0.1 deg per joint | ASSUMED | both (teacher is told the bias) | yes |
+| Proprioception age | 0 | 0 or 1 tick (10 ms) | ASSUMED | student | yes |
+| ZED latency | 90 ms | 60..130 ms | `realsim/config.py` DR | student | yes, as image age 1 or 2 decisions |
+| ZED position | calibrated | +-15 mm per axis | `dataset_gen_dr.py` | student | yes, real per-world extrinsics |
+| ZED rotation | calibrated | +-2 deg per axis | `dataset_gen_dr.py` | student | yes, real per-world extrinsics |
+| FOV | 69.1 deg | zoom x 0.97..1.03 | ASSUMED | student | yes; image-space stand-in only |
+| Shape colours | model | x 0.88..1.12 per channel | `realsim/scene_dr.py` | student | yes, seen in `dr_student_views.png` |
+| Object colour | red | 0.10..0.97 per channel | `dataset_gen_dr.py` | student | yes, seen in `dr_student_views.png` |
+| Brightness | 1 | x 0.7..1.3 | `realsim/scene_dr.py` light range | student | yes; image-space stand-in (one light per sensor) |
+| Contrast | 1 | x 0.8..1.2 | ASSUMED | student | yes |
+| Pixel noise sigma | 0 | 0..4 (0-255) | ASSUMED (repo `cam_noise` default 0) | student | yes |
+| Image shift | 0 | +-3 px | ASSUMED | student (training augmentation) | not run |
+
+Limits of the DR:
+- ZED latency is quantised to the 100 ms render period: camera latency + 30 ms host processing above one period gives a
+  2-decision-old image with matching probability, otherwise 1.
+- Per-world FOV would need one ray table per world in `SensorCamera`; a zoom of the rendered image stands in for it.
+- Per-world lights are not available in the sensor; brightness and contrast are image-space.
+- Object size, mass, friction and joint properties ARE changed per world after `replicate()`: the model arrays are edited
+  and pushed with `solver.notify_model_changed`, which updates in place, so the captured physics graph stays valid.
+- Object shape is always a box (no cylinders), one object, no distractors.
+
+## 4. Training and results
+
+Teacher = MLP [256,128,64] ELU actor and critic. Stage 1 clones the scripted privileged expert (3 DAgger rounds, 1.84 M
+samples), following the repo's finding that the suction press is not found by exploration. Stage 2 is PPO (4096 worlds,
+rollout 32, 4 epochs, 8 minibatches, gamma 0.99, lambda 0.95, clip 0.2, lr 1e-4, 4 critic-only warm-up iterations),
+60 iterations = 7.86 M decisions, about 14 minutes wall-clock in total.
+
+Success = first episode of each of 4096 worlds, deterministic policy.
+
+| Policy | Trained with | Eval on DR | Eval on nominal |
+|---|---|---|---|
+| Scripted expert | - | 72.9 % / 71.3 % (two runs) | 78.7 % |
+| Teacher after cloning | extended DR | 73.5 % | not measured |
+| **Teacher after PPO** | **extended DR** | **95.2 %** | **96.9 %** |
+| Teacher after PPO, first run | limited DR (pose, dead-time, vmax, amax only; no latency, no onset delay) | 97.5 % on its own env | - |
+
+The first-run number is on an easier environment (no inference latency, no vacuum delays, fixed object) and is not
+comparable to the extended-DR rows. Mean time to a successful place: 7.1 s (expert 9.7 s).
+Failures of the final teacher on DR: 3.6 % timeouts, 1.8 % drops outside the bin (overlapping categories excluded from success).
+
+Limits observed while the final teacher ran (4096 worlds, one episode each):
+
+| | DR | Nominal |
+|---|---|---|
+| Torque clip hits | 0 | 0 |
+| Peak torque | 33.7 N m | 32.3 N m |
+| Closest to the back wall | 56.6 mm (keeps 50) | 82.0 mm |
+| Closest to table / bin / mast | 7.4 mm (filter margin 10) | 9.8 mm |
+| Peak measured joint speed | 70.9 deg/s | 58.3 deg/s |
+| Ticks at the drive velocity clip | 1.2 % | 0.6 % |
+
+Open points:
+- Measured joint speed peaks above the 50 deg/s drive clip. The clip is on the drive's commanded velocity and holds; the joint
+  itself overshoots through the PD loop. The cause of the size of the overshoot was not investigated.
+- Clearance to table/bin dips below the 10 mm filter margin (7.4 mm) for the same reason: the filter limits the command, the
+  joint overshoots it. No penetration was seen.
+
+Throughput on the DGX Spark (decisions/s; x50 for physics steps/s):
+
+| Worlds | No camera | With ZED render 96x54 |
+|---|---|---|
+| 256 | 3 870 | 3 270 |
+| 1024 | 11 500 | - |
+| 4096 | 20 200 | - |
+| 8192 | 22 200 | - |
+
+PPO end to end at 4096 worlds: 14 700 decisions/s. Capturing the physics step as a CUDA graph was the main gain
+(10.5 ms -> 0.45 ms per step at 1024 worlds).
+
+## 5. Run
+
+```bash
+cd rl/newton; unset LD_PRELOAD; PY=<newton 1.9 venv>/bin/python
+$PY zed_scene.py                                  # zed_view.png, zed_views_batched.png, zed_overview.png
+$PY batch_env.py --nworld 4096 --bench            # throughput
+$PY batch_env.py --nworld 256 --expert            # scripted expert
+$PY train_teacher.py --nworld 4096 --iters 60     # teacher_init/bc/iterNNN/teacher.pt, teacher_log.jsonl
+$PY render_training_video.py                      # batched_rl_training.mp4
+$PY render_training_video.py --zed                # batched_zed_views.mp4
+$PY distill_student.py --nworld 512 --iters 5     # NOT RUN: set mycobot_common.STUDENT_CAM first
+```
+
+## 6. Cluttered scene, plunger cup, wrist camera (`clutter_scene.py`, `clutter_env.py`)
+
+A second env on the same twin drive, safety filter, timing and drive / latency DR as section 2. What is new:
+
+### Objects
+Eight slots per world, 3-6 of them on the table (the rest wait on the ground plane 40 m away). Sizes, masses, friction
+and colours are resampled per world at every reset; the layout is a best-of-24 placement that prefers tight,
+non-overlapping spots.
+
+| slot | shape | size range | mass | note |
+|---|---|---|---|---|
+| `box_a`, `box_b` | box | half extents 15-45 mm | 30-200 g | brown cardboard |
+| `empty_box` | box | half extents 20-50 mm | 8-25 g | brown cardboard, **crushable** |
+| `can` | cylinder + raised rim | r 26-40 mm, half length 30-55 mm | 50-400 g | cup must sit **inside the rim** |
+| `cyl` | cylinder | r 18-32 mm | 30-200 g | lying on its side in 30 % of the worlds |
+| `ball` | sphere | r 16-35 mm | 20-150 g | |
+| `capsule` | capsule | r 15-24 mm | 30-120 g | always lying |
+| `block` | box | half extents 12-22 mm | 20-80 g | free colour |
+
+Round objects have a rolling resistance of 0.2-2 mm per world (ASSUMED; with none at all a touch of the cup sends them
+across the table). The cup has to press to seal and the press does move them: the lower the value, the more.
+The episode's target is the pickable object nearest to where the cup starts, a rule both cameras can see.
+Table white, bin and boxes brown cardboard (user); under DR the table and the cardboard only change shade.
+
+### Cup on a plunger
+`cup_plunger` slide joint, **10 mm stroke** (user), spring 300 N/m with 2 N preload -> 2-5 N over the stroke, then a
+hard end stop (spring values ASSUMED, from the repo's `realsim/plunger.py`, which used 15 mm). The real robot has no
+sensor on the plunger, so compression is teacher-only.
+
+### Seal model
+Closed-form version of the repo's `rim_seal.py` (7.5 mm lip, 2 mm conformance), evaluated per object every 10 ms:
+- flat face (box, cylinder end): the whole lip must be on the face;
+- can: the whole lip must be inside the rim (inner radius 0.8 r); on the rim it leaks;
+- curved (ball, capsule, cylinder side): sagitta under the lip r_lip^2 / 2r <= 2 mm, i.e. radius >= 14 mm;
+- plus: lip touching, plunger compressed >= 1 mm (x0.7-1.5 DR), tilt < 25 deg, relative speed < 0.08 m/s, vacuum built up.
+
+The held object hangs from the plunger tip through a force-capped spring-damper (20 N), with the reaction applied to
+the tip. Its gains are capped by the object's mass (bandwidth 120 rad/s): with fixed gains a 6 g box was flung away.
+
+### Crushing
+The empty box caves in when the plunger force on its top face (preload + k x, + 50 N on the end stop) exceeds a
+per-world limit of 3-8 N (ASSUMED). It then loses 45 % of its height, cannot be sealed, and the episode fails (-3).
+
+Failure-mode checks (512 worlds, scripted expert):
+
+| | empty box placed | empty box crushed | can placed |
+|---|---|---|---|
+| careful expert | 98.6 % | 1.4 % | 98.8 % |
+| presses the empty box like a rigid one | 87.0 % | 13.0 % | |
+| aims 0.85 r off the can axis (on the rim) | | | 0 % |
+| aims 0.45 r off the can axis (inside the rim) | | | 96.4 % |
+
+### Cameras and light
+- wrist: the scene's calibrated `wrist_d405` pose on the tcp link, **640 x 480** RGB (user), vertical FOV 58 deg (repo);
+- ZED: as in section 1, rendered at 640 x 360 (PROVISIONAL), extrinsics jittered +-15 mm / +-2 deg per world;
+- one directional, **shadow-casting** light per light group (4 groups of worlds; the renderer has one light per call):
+  azimuth free, elevation 35-80 deg (ASSUMED), intensity x0.7-1.3, ambient x0.7-1.4, tint +-8 %.
+  Lights are per group, not per world, and are resampled only when `resample_lights()` is called.
+- `target_visibility("zed")`: fraction of the target's pixels the arm leaves visible (render with the arm swung away).
+
+ZED occlusion by the arm, cloned teacher, 256 worlds, one episode: mean visible fraction 0.79 while reaching, 0.66 in
+the last second before the seal; less than half visible in 21 % of those last-second frames, less than a tenth in 2 %.
+
+Speed: 7,400 decisions/s at 4096 worlds without cameras; about 700 images/s at 256 worlds with both cameras at full
+resolution and shadows.
+
+### Teacher observation (143)
+Section 2's state plus: plunger compression and rate, pick point and its normal on the target, target type, size,
+rim / lying / crushable flags, crush compression, mass, the relative position of every object on the table.
+Student proprioception is unchanged (26) and has no plunger signal.
+
+### Place goal
+The bin centre is drawn per episode from x 0.00-0.20 m, |y| 0.36-0.42 m, on either side of the table (nominal
+0.10, +0.40 without DR). The bin geometry and the safety filter's bin obstacle move with it. The commanded bin centre
+is an input of the teacher (absolute + relative to the tcp) and of the student (`obs_prop`, now 28).
+
+### Perception error
+Object positions reach the policy with a per-episode offset common to all objects (uniform +-5 mm in x, y and +-3 mm
+in z: camera <-> robot calibration and the robot's absolute accuracy) plus per-frame noise per object (sigma 0-2 mm:
+pixel resolution). The images get the matching error as camera extrinsics: ZED +-15 mm / +-2 deg (repo), wrist
++-3 mm / +-1 deg in the camera frame. All magnitudes except the ZED's are ASSUMED. The scripted expert that labels
+the cloning data acts on exact positions; the teacher only sees the perceived ones.
+
+### Speed envelope and constraint monitor
+| limit | value | source |
+|---|---|---|
+| joint command speed (safety filter, full-scale action) | 30 deg/s | repo `--safe_vlim` |
+| joint command acceleration (safety filter) | 150 deg/s^2 | chosen from the ramp test below |
+| measured joint speed | <= 44 deg/s | `docs/report-hardware-limits.md`, "safe peak speed, all joints" |
+| torque | 100 N m clip | `realsim/config.py` |
+| back wall / table, bin, mast | 50 mm / 10 mm | as section 2 |
+| plunger | not on the end stop | this env |
+
+`evaluate()` reports per run: share of episodes with any tick above 44 deg/s, peak and 99th-percentile speed, peak
+torque, share of episodes that hit the plunger end stop. The reward has a time cost (0.03 per decision) and a penalty
+above 40 deg/s measured.
+
+Ramp test on the twin drive (J2, nominal parameters): the 40-65 ms dead-time with K0 = 10 makes the joint surge past
+the command after a velocity step.
+
+| command | measured peak |
+|---|---|
+| 25 deg/s, no acceleration limit (section 2's setting) | 55-69 deg/s on J2, J3, J4, J6 in full episodes |
+| 36 deg/s at 600 deg/s^2 (the envelope cuRoboV2-Fast plans were checked against) | 55 deg/s |
+| 32 deg/s at 200 deg/s^2 | 41.5 deg/s |
+| 36 deg/s at 120 deg/s^2 | 42.4 deg/s |
+
+The Pi's reference lead (sample the spline at t + 45 ms) is not applied: with this env's ramp reference a linear
+extrapolation by the lead made both the surge and the reversal after a stop worse.
+The wrist roll (J6) has the softest drive loop; asking it to hold the tool yaw during the carry set off a 2.5 Hz
+oscillation (68 deg/s) in some DR worlds, so the expert leaves J6 alone and solves a 5-DoF task.
+Section 2's single-box teacher was trained without the acceleration limit, so its 70.9 deg/s peak is this effect.
+
+### Scripted expert (cycle time)
+Acts on the perceived positions. Funnel onto the pick normal, approach at the fastest speed from which it can still
+stop given 0.25 s of latency + dead-time, press under plunger-compression feedback (3.5 mm rigid; between seating and
+crushing on the empty box), pump on from the start, short lift, arc around the base to above the bin, release at rest.
+
+### Not modelled
+Deformation is a threshold event, not a soft body. The rim is visual + analytic (no rim collision geometry). Objects
+start separated by >= 4 mm, never stacked. The arm links do not collide with objects (only the cup tip does), as in
+the repo's scenes. The can's lid is flat (no pull tab). No student has been trained.
+
+## 7. Cluttered env: training and results
+
+```bash
+$PY train_clutter_teacher.py --nworld 4096 --iters 40   # 5 noisy cloning rounds, then PPO: 37 min
+$PY clutter_env.py --nworld 1024 --expert               # scripted expert + constraint monitor
+$PY render_clutter_video.py --picks                     # clutter_batched_picks.mp4
+$PY render_clutter_video.py --cams                      # clutter_cameras.mp4 (wrist + ZED)
+```
+
+4096 worlds, first episode, deterministic policy (`clutter_teacher_log.jsonl`):
+
+| | placed (DR) | placed (nominal) | time per pick (DR) | episodes over 44 deg/s (DR) | peak speed (DR) | end stop hit (DR) | empty box crushed (DR) |
+|---|---|---|---|---|---|---|---|
+| scripted expert | 95.4 % | 98.5 % | 7.52 s | 0.7 % | 46.7 deg/s | 0.2 % | 0 % |
+| teacher, cloned (5 rounds) | 93.3 % | | 7.56 s | | | | 0 % |
+| teacher, after PPO | 96.1 % | 98.7 % | 6.94 s | 0.2 % | 46.0 deg/s | 2.7 % | 0.2 % |
+
+Nominal, teacher after PPO: no episode above 44 deg/s (peak 40.2), end stop in 0.02 %. Peak torque 30 N m everywhere.
+Per object, teacher under DR: boxes 98-99 %, empty box 98.7 %, can 98.7 %, capsule 96.1 %, cylinder 94.7 %, ball 87.8 %.
+Closest approach under DR: back wall 58.8 mm, table / bin / mast 5.2 mm (inside the 10 mm margin, no contact).
+
+Time per pick (teacher, DR): 2.05 s to the seal, 4.58 s carry, 0.31 s until the object rests in the bin.
+The shortest rest-to-rest joint move between the same configurations under 30 deg/s / 150 deg/s^2 is 1.49 s for the
+reach and 2.65 s for the carry (`time_bound()`; no obstacles, no press).
+
+Reference, not measured here: the repo README records cuRoboV2-Fast (v0.9.0, TimeOpt, 34 deg/s peak, peak
+acceleration 555 deg/s^2) at 1.29 s hover / 2.51 s carry / 2.07 s home over 12 trials on the cell, and v0.8 at
+2.0 / 3.5 / 3.0 s. Those are planned trajectory durations between that benchmark's poses; they exclude the press,
+the vacuum build-up and the release, and cuRobo v0.9 is not installed on this machine.
+
+What it took to get PPO to work here:
+- exploration std 0.04 instead of 0.2: at 0.2 the noisy policy seals in 7 % of episodes and PPO collapsed to 0 %;
+- noise (std 0.08) on the executed action while collecting cloning data: without it the clone leaned on its own
+  previous actions and failed under any exploration noise (0.3 % during PPO);
+- the expert labels from the perceived positions: labelling from exact positions the teacher cannot see dropped the
+  clone to 10-27 %.
+Earlier logs: `clutter_teacher_log_run1_ppo_collapsed.jsonl`, `clutter_teacher_log_run4_no_noise_injection.jsonl`.
+
+### Retrain with the joint-space carry (2026-12-22, `clutter_teacher.pt`; previous: `clutter_teacher_v2_cartesian_carry.pt`)
+Expert changes: lift only past objects within 13 cm, carry as a joint-space move to the inverse-kinematics pose above
+the bin with each joint at its own top speed (the 0.3 m climb over the bin wall finishes while the base still turns),
+climb-first recovery when the clearance margin stops the arm, valve opened 0.3 s ahead of arrival.
+
+| 4096 worlds | placed DR | placed nominal | time DR | time nominal | carry DR | over 44 deg/s DR | end stop DR | empty box crushed DR |
+|---|---|---|---|---|---|---|---|---|
+| expert | 94.2 % | 98.1 % | 6.55 s | 6.22 s | 3.80 s | 0.6 % | 0 % | 0 % |
+| teacher, cloned | 91.6 % | | 6.52 s | | 3.75 s | | | 0.2 % |
+| teacher, after PPO | 93.7 % | 98.6 % | 6.64 s | 6.09 s | 4.26 s | 0.3 % | 4.4 % | 1.5 % |
+| previous teacher (Cartesian carry) | 96.1 % | 98.7 % | 6.94 s | 6.91 s | 4.58 s | 0.2 % | 2.7 % | 0.2 % |
+
+Under DR the new teacher is 0.3 s faster but places 2.4 points fewer (timeouts 3.6 %: carry stalls at the 10 mm
+clearance margin next to the bin, and picks the margin makes unreachable). PPO lengthened the carry under DR
+(3.75 -> 4.26 s) while shortening the reach (2.46 -> 2.08 s). Peak speed under DR 47-49 deg/s, nominal 40.7 deg/s.
+Joint-space bound for the carry: 2.6 s.
