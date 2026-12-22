@@ -6,8 +6,8 @@ Python: a Newton 1.9.0 venv (warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130)
 Developed on an NVIDIA GB10 (aarch64). Not registered in `tasks.toml` / `pnp.config` yet.
 
 Status (2026-12-22): single-box teacher (sections 2-4) and cluttered-scene teacher (sections 6-7) trained and evaluated
-with domain randomisation. Student distillation for the cluttered scene (wrist 640x480 + ZED images) is in progress and
-not in this folder yet; `distill_student.py` is the earlier single-box design and was never run.
+with domain randomisation. A student for the cluttered scene (wrist 640x480 + ZED images) is distilled: section 8. `distill_student.py` is the
+earlier single-box design and was never run.
 
 ## Files
 
@@ -372,3 +372,58 @@ Under DR the new teacher is 0.3 s faster but places 2.4 points fewer (timeouts 3
 clearance margin next to the bin, and picks the margin makes unreachable). PPO lengthened the carry under DR
 (3.75 -> 4.26 s) while shortening the reach (2.46 -> 2.08 s). Peak speed under DR 47-49 deg/s, nominal 40.7 deg/s.
 Joint-space bound for the carry: 2.6 s.
+
+## 8. Student for the cluttered scene (distilled 2026-12-22)
+
+```bash
+$PY distill_clutter_student.py --stage low      # image-free policy, 2048 worlds, 12 min
+$PY distill_clutter_student.py --stage image --iters 10   # + cameras, 256 worlds, 58 min
+$PY student_image_ablation.py                   # are the cameras used?
+$PY render_clutter_video.py --cams --student    # clutter_student_cameras.mp4
+```
+
+Teacher: `clutter_teacher_v2_cartesian_carry.pt`. Student input per 100 ms decision:
+
+| input | content |
+|---|---|
+| low (43) | encoder q, qd estimate, command lead, suction command, previous action, commanded bin xy (`obs_prop`, 28); target cue (3); time in the episode (1); forward kinematics of the encoder reading: tcp, cup axis, cue - tcp, bin - tcp (11) |
+| wrist RGB | rendered 640x480, area-averaged x4 to 160x120 |
+| ZED RGB | rendered 640x360, area-averaged x4 to 160x90, one decision (100 ms) old |
+
+Target cue = perceived position of the target's pick point at the start of the episode (calibration offset up to
++-5 / 5 / 3 mm + noise), held constant. It tells the student which object to pick. ASSUMED interface (a detector on the first
+ZED frame); nothing in the repo defines it.
+Not given: plunger compression, seal state, object state, clearances, DR parameters. No recurrent memory.
+Network: MLP (512, 512, 256) on the low inputs + a correction from two conv encoders (spatial softmax + mean features),
+whose last layer starts at zero. DAgger in both stages, labels = teacher action from privileged state.
+
+First episode, deterministic, with domain randomisation (DR) and nominal:
+
+| | worlds | placed DR | placed nominal | time DR | over 44 deg/s DR | end stop DR | cylinder DR |
+|---|---|---|---|---|---|---|---|
+| teacher | 256 | 96.5 % | 98.8 % | 7.06 s | | | |
+| student, image-free stage | 2048 | 80.5 % | 92.1 % | 6.96 s | 0.2 % | 6.1 % | 56.6 % |
+| student with cameras | 256 | 82.0 % | 96.1 % | 7.06 s | 0.4 % | 6.6 % | 57.1 % |
+
+256 worlds give about +-2.4 points on the DR figure, so the cameras' gain under DR (1.5 points) is not established;
+the nominal gain (4 points) is about 2.5 standard errors. Failures under DR are mostly never sealing (13 %) and timeouts.
+Image-free stage under DR: one run reached -1.5 mm static clearance (contact with table / bin / mast) and 56 N m.
+Student with cameras under DR: peak 44.1 deg/s, 26 N m, closest static approach 6.4 mm, back wall 75.9 mm.
+
+Cameras used? Same 256 worlds, each camera's images swapped between worlds (`clutter_student_ablation.jsonl`):
+
+| images | placed DR |
+|---|---|
+| both correct | 80.1 % |
+| wrist swapped | 56.6 % |
+| ZED swapped | 80.1 % |
+| both swapped | 58.2 % |
+
+The student uses the wrist camera and ignores the ZED.
+
+Did not work (logs `clutter_student_log_run1_3s_snippets.jsonl`, `..._run2_whole_episode_gru.jsonl`): a GRU student
+trained from scratch on images + 31 low inputs, 500-600 gradient steps per round on 8-24 sequences. Sealed half and
+placed under 1 % (3 s snippets), sealed nothing (whole episodes).
+
+Open: 14-16 points below the teacher under DR; lying cylinders; the ZED is unused; no recurrent memory, so the student
+cannot time the press (end stop in 6.6 % of episodes); 160x120 network input; target cue interface is assumed.
