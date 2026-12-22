@@ -427,3 +427,25 @@ placed under 1 % (3 s snippets), sealed nothing (whole episodes).
 
 Open: 14-16 points below the teacher under DR; lying cylinders; the ZED is unused; no recurrent memory, so the student
 cannot time the press (end stop in 6.6 % of episodes); 160x120 network input; target cue interface is assumed.
+
+## 9. Where the policies fail (2026-12-22)
+
+```bash
+$PY failure_analysis.py --policy teacher|low|image    # failure_<policy>.json (+ .npz per-episode table, not committed)
+```
+
+Each episode's randomised parameters and scene descriptors are stored next to its outcome; the placed rate is then
+compared across quintiles (or categories) of every factor, ranked by z = (worst bin vs the rest) in standard errors.
+One factor at a time: interactions only where sliced by hand.
+
+| policy | episodes | placed | worst slices (placed there vs elsewhere) |
+|---|---|---|---|
+| teacher | 8192 | 95.9 % | target 0.48-0.52 m out in x: 90 % vs 97 %; ball 89 %; lightest fifth (5-35 g) 92 %; lying 92 % |
+| student, image-free | 8192 | 79.1 % | cylinder 55 % (lying 38 %, standing 62 %); perceived height 1.8-3 mm too high 63 % vs 83 %; target nearer than 0.38 m 67 % |
+| student with cameras | 1024 | 79.9 % | perceived height 1.7-3 mm too high 67 % vs 83 %; cylinder 64 %; nearer than 0.39 m 72 % |
+
+Image-free student, combined: height offset above +1.8 mm and target nearer than 0.38 m: 40 % (324 episodes);
+offset below +1.8 mm and target at 0.38-0.48 m: 88 % (4026 episodes).
+Joint speed above 44 deg/s (0.3-0.4 % of episodes, all three policies): concentrated in the longest drive dead-time
+fifth (58-65 ms): 0.9-2 % there, under 0.1 % elsewhere.
+Both students also do worse in the shortest inference-latency fifth (110-128 ms: 71-73 % vs 81-82 %); not explained.
