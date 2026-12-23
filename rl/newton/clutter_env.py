@@ -3,8 +3,8 @@
 
 Twin drive, safety filter, timing and the drive / latency DR are the ones of batch_env.py (same code path, re-used).
 
-    $PY clutter_env.py --nworld 256 --expert
-    $PY clutter_env.py --nworld 256 --bench [--camera]
+    ~/venvs/newton19/bin/python clutter_env.py --nworld 256 --expert
+    ~/venvs/newton19/bin/python clutter_env.py --nworld 256 --bench [--camera]
 """
 
 import argparse
@@ -118,6 +118,7 @@ class ClutterEnv:
         self.bf = wp.to_torch(self.state.body_f).view(n, self.nb, 6)
         self.jf = wp.to_torch(self.control.joint_f).view(n, -1)
         self.bias = wp.to_torch(self.solver.mjw_data.qfrc_bias)
+        self.res_avg, self.grav_avg = torch.zeros(nworld, NJ, device=self.dev), torch.zeros(nworld, NJ, device=self.dev)  # joint torque / gravity torque averaged over the last decision (drive feedback is 100-200 Hz)
         M = self.model
         self.m_arm = wp.to_torch(M.joint_armature).view(n, -1)
         self.m_fric = wp.to_torch(M.joint_friction).view(n, -1)
@@ -619,6 +620,8 @@ class ClutterEnv:
         new_seal = torch.zeros(self.n, dtype=torch.bool, device=self.dev)
         da = self.amax * DT_PHYS
         ar = self.ar
+        self.res_avg.zero_()
+        self.grav_avg.zero_()
         kp, kd = self.kp * self.p["gain_scale"][:, None], self.kd * self.p["gain_scale"][:, None]
         for k in range(TICKS):
             act = torch.where((k >= self.sw_tick)[:, None], self.a1, self.a2)
@@ -654,6 +657,8 @@ class ClutterEnv:
                 self._st["max_tau"] = torch.maximum(self._st["max_tau"], tau.abs().max())
                 self.ep_taumax = torch.maximum(self.ep_taumax, tau.abs().max(1).values)
                 self.jf[:, :NJ] = tau.clamp(-self.tau_max, self.tau_max)
+                self.res_avg += self.jf[:, :NJ] / (TICKS * SUB)
+                self.grav_avg += self.bias[:, :NJ] / (TICKS * SUB)
                 self.state.clear_forces()
                 self._suction_wrench()
                 wp.capture_launch(self._graph)

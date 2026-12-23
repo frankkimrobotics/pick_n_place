@@ -538,3 +538,43 @@ Failure monitor (`student_monitor_test.py`): a network on the student's own inpu
 episodes, 193 failures, cue errors +-20 mm height and +-10 mm sideways. AUC 0.55 at the start, 0.82 at 2.5 s, 0.88 at 3 s. At a
 threshold set for 5 % false alarms on the training episodes: 62 % of failures caught, 9 % false alarms, median lead 9 s before the
 episode ended (most failures end in a time-out, so the lead is long by construction).
+
+## 11. Contact stop (2026-12-23)
+
+`contact_stop.py` wraps the unchanged student `s5c`; nothing is trained. The policy drives until the cup is 50 mm above the believed
+target, then the arm creeps straight down at 20 mm/s until the joint torques show contact, holds for 0.4 s, writes the measured height into
+the target cue and hands back to the policy. The policy's clock is paused meanwhile. It reads encoders, joint torques, the commanded pose
+and a gravity model with +-10 % error per joint; no plunger, vacuum or true-height signal.
+
+- Force: change of (torque - gravity) against a contact-free baseline, projected on z, joints weighted by their contact-free noise.
+  1.4 N in two consecutive decisions = contact. Below 1.0 N on average during the hold = it was friction, creep on.
+- Fixed height error, the scenes used for tuning (seed 77, about 290 per level):
+
+| believed height error | s5c | s5c + contact stop |
+|---|---|---|
+| -20 mm | 86 % | 87 % |
+| -10 mm | 84 % | 93 % |
+| -5 mm | 85 % | 94 % |
+| 0 | 95 % | 95 % |
+| +5 mm | 89 % | 93 % |
+| +10 mm | 38 % | 94 % |
+| +20 mm | 0 % | 93 % |
+
+- Scenes not used for tuning, 2048 each (`contact_stop_eval.py`, `contact_stop_eval.jsonl`):
+
+| | placed | crushed | end stop | mean time |
+|---|---|---|---|---|
+| DR, s5c | 92.5 % | 2.1 % | 19.8 % | 6.6 s |
+| DR, with stop | 94.2 % | 0.4 % | 1.6 % | 7.9 s |
+| nominal, s5c | 98.0 % | 0 | 1.2 % | 6.7 s |
+| nominal, with stop | 97.1 % | 0 | 0.05 % | 8.0 s |
+| DR, height error uniform +-20 mm, s5c | 65.8 % | 4.8 % | 40.3 % | 6.7 s |
+| same, with stop | 93.3 % | 1.6 % | 9.2 % | 7.9 s |
+| same, torque noise x 2.5 | 92.6 % | 1.7 % | 10.2 % | 7.9 s |
+| same, gravity model error +-25 % | 93.0 % | 1.7 % | 9.4 % | 7.9 s |
+
+Joint speed above 44 deg/s: 0.1 % of episodes with the stop, 0.15 % without (DR rows); clearance to table / bin / mast stayed positive with the stop.
+
+Costs and limits: 1.3 s per pick. A target believed 20 mm too low still crushes 71 % of the empty boxes, because contact comes before the
+creep has a baseline. Sideways error is not addressed. The torque noise (0.2 N m per reading, 10 independent readings per decision) and
+the joint friction model decide whether 1.4 N is detectable; both must be measured on the arm in free descents before use there.
