@@ -449,3 +449,36 @@ offset below +1.8 mm and target at 0.38-0.48 m: 88 % (4026 episodes).
 Joint speed above 44 deg/s (0.3-0.4 % of episodes, all three policies): concentrated in the longest drive dead-time
 fifth (58-65 ms): 0.9-2 % there, under 0.1 % elsewhere.
 Both students also do worse in the shortest inference-latency fifth (110-128 ms: 71-73 % vs 81-82 %); not explained.
+
+## 10. Cascade run 1 (2026-12-22): stages 3-5, gates not met
+
+Schedule: 1 teacher cloned -> 2 teacher PPO -> 3 student without images (DAgger) -> 4 student with cameras -> 5 PPO on the
+student (privileged critic, fading imitation term) -> 6 speed. Each stage starts from the previous one and has a gate.
+
+```bash
+$PY distill_clutter_student.py --stage low --tag s3_student                      # stage 3: + torque feedback, hard scenes x2-3
+$PY distill_clutter_student.py --stage image --tag s3_student --iters 12         # stage 4: wrist + sharper wrist crop, no ZED
+$PY distill_clutter_student.py --stage low --tag s3b_student --init s3_student_low.pt --noise 0.08   # 3b: noise-injected rounds
+$PY finetune_student_rl.py --init s3b_student_low.pt --tag s5_student            # stage 5 (image-free student)
+```
+
+Changes: joint torque feedback as a student input (the real drives stream it and the repo confirms contact on the J2/J3
+torque rise, `contact_detector.py`; reading noise 0.2 N m ASSUMED); collection re-draws toward the scenes of section 9;
+second image = lower-centre 320x240 of the wrist image at half resolution; ZED dropped from the policy.
+
+| stage | policy | worlds | placed DR | placed nominal | gate | |
+|---|---|---|---|---|---|---|
+| 2 | teacher | 2048 | 96.0 % | 98.8 % | 96 % | met |
+| 3 | student, no images (first version, section 8) | 2048 | 80.5 % | 92.1 % | | |
+| 3 | student, no images, + torque + weighting | 2048 | 84.1 % | 96.4 % | 90 % | missed |
+| 4 | + wrist camera and crop | 256 | 84.0 % | 94.9 % | 93 % | missed |
+| 3b | stage 3 after noise-injected rounds | 4096 | 79.3 % | 95.0 % | | |
+| 5 | 3b after PPO (80 iterations, 10.5 M steps) | 4096 | 45.3 % | 98.0 % | teacher - 2 | missed |
+
+Stage 3 slices (8192 episodes): cue 1.8-3 mm too high 78 % (was 63 %); close targets no longer stand out; cylinder 62 %
+(lying 49 %, standing 68 %). Stage 4 cylinders: 56 % (27 episodes).
+Stage 5 without the noise-injected rounds: 0 % success under exploration std 0.04 (the student had never seen its own noise).
+Stage 5 after them: nominal 95.0 -> 98.0 %, sealing under DR 88 -> 94 %, but under DR 48 % of episodes time out after the
+seal, with joint speed up to 76 deg/s, contact with table / bin / mast (-1.6 mm) and the end stop in 27 % of episodes.
+`s5_student_low.pt` is not adopted. Not diagnosed further; the speed peak points to a closed loop that is unstable for part
+of the randomised drive parameters.

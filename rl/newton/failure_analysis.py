@@ -69,6 +69,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--policy", choices=("teacher", "low", "image"), required=True)
     ap.add_argument("--episodes", type=int, default=0)
+    ap.add_argument("--tag", default="clutter_student")
     ap.add_argument("--teacher", default="clutter_teacher_v2_cartesian_carry.pt")
     a = ap.parse_args()
     img = a.policy == "image"
@@ -84,11 +85,11 @@ if __name__ == "__main__":
         act = lambda e: net.mean(e.obs_priv())
     elif a.policy == "low":
         net = LowNet(sens.low().shape[1]).to(dev)
-        net.load_state_dict(torch.load(HERE / "clutter_student_low.pt"))
+        net.load_state_dict(torch.load(HERE / f"{a.tag}_low.pt"))
         act = lambda e: net(sens.low()).clamp(-1, 1)
     else:
         net = ClutterStudent(sens.low().shape[1]).to(dev)
-        net.load_state_dict(torch.load(HERE / "clutter_student.pt"))
+        net.load_state_dict(torch.load(HERE / f"{a.tag}.pt"))
 
         def act(e):
             low = sens.low()
@@ -117,12 +118,12 @@ if __name__ == "__main__":
             print(f"round {r + 1}/{rounds}: placed {float(o['success'].mean()):.3f}", flush=True)
     F = {k: np.concatenate([f[k] for f in F]).astype(np.float64) for k in F[0]}
     O = {k: np.concatenate([x[k] for x in O]) for k in O[0]}
-    np.savez(HERE / f"failure_{a.policy}.npz", **{f"f_{k}": v for k, v in F.items()}, **{f"o_{k}": v for k, v in O.items()})
+    np.savez(HERE / f"failure_{a.policy}_{a.tag}.npz", **{f"f_{k}": v for k, v in F.items()}, **{f"o_{k}": v for k, v in O.items()})
     ok = O["success"] > 0.5
     res = dict(policy=a.policy, episodes=len(ok), placed=round(float(ok.mean()), 4), never_sealed=round(float((O["sealed"] < 0.5).mean()), 4),
                over_44dps=round(float((O["vmax"] > 44).mean()), 4), factors=rank(F, ok),
                factors_never_sealed=rank(F, O["sealed"] > 0.5)[:6], factors_over_44dps=rank(F, O["vmax"] <= 44)[:6])
-    json.dump(res, open(HERE / f"failure_{a.policy}.json", "w"), indent=1)
+    json.dump(res, open(HERE / f"failure_{a.policy}_{a.tag}.json", "w"), indent=1)
     print(f"{a.policy}: {len(ok)} episodes, placed {ok.mean():.3f}")
     for r in res["factors"][:10]:
         print(f"  {r['factor']:26s} z {r['z']:5.1f}  worst {r['worst_bin']:>18s}: {r['worst_placed']:.3f} vs rest {r['rest_placed']:.3f} | " + " ".join(f"{c:.2f}" for _, _, c in r["bins"]))

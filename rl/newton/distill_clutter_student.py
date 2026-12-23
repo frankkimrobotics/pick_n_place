@@ -38,6 +38,8 @@ from clutter_env import CAM_WRIST, CAM_ZED, EP_LEN, ClutterEnv, evaluate
 from policies import Norm, Teacher, mlp
 
 HERE = Path(__file__).parent
+TAU_NOISE = 0.2  # N m, sigma of the joint torque reading (ASSUMED)
+CROP = (200, 240)  # x0, y0 of the 320x240 wrist crop
 DOWN = 4  # network input = camera image area-averaged by this factor
 
 
@@ -88,8 +90,8 @@ class ClutterStudent(nn.Module):
 class Senses:
     """what the student gets from the env: low-dimensional inputs, and (with cameras) the image pipeline"""
 
-    def __init__(self, env):
-        self.env = env
+    def __init__(self, env, second="zed"):
+        self.env, self.second = env, second
         self.cue = torch.zeros(env.n, 3, device=env.dev)
         self.zed_prev = None
 
@@ -101,13 +103,20 @@ class Senses:
             self.cue = torch.where(first[:, None], e.o_top + e.perc_bias + noise, self.cue)
         prop = e.obs_prop()
         tcp, axis, _ = e.kin.tcp(prop[:, :6])  # forward kinematics of the ENCODER reading
-        return torch.cat([prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.bin_xy - tcp[:, :2]], 1)
+        # joint torque feedback, as the real drives stream it (the repo confirms contact on the J2 / J3 torque rise,
+        # contact_detector.py). Reading noise TAU_NOISE is ASSUMED.
+        tau = e.jf[:, :6] + torch.randn(e.n, 6, device=e.dev) * TAU_NOISE
+        return torch.cat([prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.bin_xy - tcp[:, :2], tau / 10.0], 1)
 
     def images(self):
         e = self.env
         first = e.t == 0
         down = lambda im: F.avg_pool2d(im.permute(0, 3, 1, 2).float(), DOWN).round().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
-        wrist, zed_now = down(e.render("wrist")), down(e.render("zed"))
+        full = e.render("wrist")
+        if self.second == "crop":  # lower-centre 320x240 of the wrist image (around the cup) at half resolution: 2x finer
+            x0, y0 = CROP
+            return down(full), F.avg_pool2d(full[:, y0:y0 + 240, x0:x0 + 320].permute(0, 3, 1, 2).float(), 2).round().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
+        wrist, zed_now = down(full), down(e.render("zed"))
         zed = zed_now if self.zed_prev is None else torch.where(first[:, None, None, None], zed_now, self.zed_prev)
         self.zed_prev = zed_now
         return wrist, zed
@@ -125,6 +134,28 @@ def augment(img):
     return x[:, :, dy:dy + H, dx:dx + W].permute(0, 2, 3, 1).to(torch.uint8)
 
 
+def hard_scene(e):
+    """the slices failure_analysis.py found: cue too high, target close to the base, cylinder"""
+    t = e.target
+    return (e.perc_bias[:, 2] > 0.0015) | (e.obj_p[e.ar, t, :2].norm(dim=1) < 0.39) | e.is_cyl.expand(e.n, -1)[e.ar, t]
+
+
+class WeightedReset:
+    """while .k > 0, every reset re-draws the worlds that did not land in a hard scene, k times (k = 2: hard scenes come
+    up about 2-3 times as often). k = 0 is the plain distribution (used for every evaluation)."""
+
+    def __init__(self, env):
+        self.env, self.orig, self.k = env, env.reset, 0
+        env.reset = self
+
+    def __call__(self, mask):
+        self.orig(mask)
+        for _ in range(self.k):
+            m = mask & ~hard_scene(self.env)
+            if bool(m.any()):
+                self.orig(m)
+
+
 def loss_fn(out, lab):
     return F.smooth_l1_loss(out[:, :6], lab[:, :6], beta=0.1) + 0.3 * F.mse_loss(out[:, 6], lab[:, 6])
 
@@ -138,18 +169,25 @@ if __name__ == "__main__":
     ap.add_argument("--teacher", default="clutter_teacher_v2_cartesian_carry.pt")
     ap.add_argument("--mem", type=float, default=0.45)
     ap.add_argument("--tag", default="clutter_student")
+    ap.add_argument("--second", choices=("crop", "zed"), default="crop", help="second image: sharper wrist crop, or the ZED "
+                    "(first version; the image-swap test showed the ZED was ignored)")
+    ap.add_argument("--noise", type=float, default=0.0, help="std of joint-action noise on the EXECUTED action while collecting "
+                    "(labels stay clean): needed before RL, a student distilled without it fails under exploration noise")
+    ap.add_argument("--init", default="", help="low stage: continue from this checkpoint (rounds then start student-driven)")
+    ap.add_argument("--hard", type=int, default=2, help="re-draws toward the hard scenes while collecting (0 = off)")
     a = ap.parse_args()
     img = a.stage == "image"
     torch.cuda.set_per_process_memory_fraction(a.mem)
     torch.manual_seed(0)
     np.random.seed(0)
     n = a.nworld or (256 if img else 2048)
-    env = ClutterEnv(n, seed=11, cameras=dict(wrist=CAM_WRIST, zed=CAM_ZED) if img else None)
+    env = ClutterEnv(n, seed=11, cameras=(dict(wrist=CAM_WRIST, zed=CAM_ZED) if a.second == "zed" else dict(wrist=CAM_WRIST)) if img else None)
     dev = env.dev
     teacher = Teacher(obs_dim=env.obs_priv().shape[1], hidden=(512, 256, 128)).to(dev)
     teacher.load_state_dict(torch.load(HERE / a.teacher))
     teacher.eval()
-    sens = Senses(env)
+    sens = Senses(env, a.second)
+    wreset = WeightedReset(env)
     n_low = sens.low().shape[1]
     student = (ClutterStudent(n_low) if img else LowNet(n_low)).to(dev)
     if img:
@@ -184,36 +222,44 @@ if __name__ == "__main__":
                 a_s = student(low)
                 if record:
                     rec.append((low, lab))
-            return torch.where(use_t[:, None], lab, a_s.clamp(-1, 1))
+            out = torch.where(use_t[:, None], lab, a_s.clamp(-1, 1))
+            if record and a.noise:
+                out = out.clone()
+                out[:, :6] += a.noise * torch.randn_like(out[:, :6])
+            return out
 
         res = evaluate(env, act)
         return res, ([torch.cat(x) for x in zip(*rec)] if record else None)
 
     log(dict(stage="setup", student=a.stage, nworld=n, teacher=a.teacher, n_low=n_low, params=sum(p.numel() for p in student.parameters()),
              **(dict(wrist=CAM_WRIST, zed=CAM_ZED, net_input_downsample=DOWN) if img else {})))
-    betas = [0.3, 0.0] if img else [1.0, 0.5, 0.2, 0.0]  # teacher's share of the worlds per round (last value repeats)
-    n_up = a.updates or (1500 if img else 4000)
+    if a.init and not img:
+        student.load_state_dict(torch.load(HERE / a.init))
+    betas = [0.3, 0.0] if (img or a.init) else [1.0, 0.5, 0.2, 0.0]  # teacher's share of the worlds per round (last value repeats)
+    n_up = a.updates or (2000 if img else 4000)
     bs = 256 if img else 4096
     DATA = []  # per round: low, label (, wrist, zed) as flat sample tensors; images on the CPU
     for it in range(a.iters):
         beta = betas[min(it, len(betas) - 1)]
         t = time.time()
+        wreset.k = a.hard
         with torch.no_grad():
             res, d = rollout(beta, True)
+        wreset.k = 0
         DATA.append(d)
         res.pop("by_target", None)
-        log(dict(stage=f"{a.stage}_collect", iter=it, teacher_share=beta, collect_s=round(time.time() - t, 1), **res))
-        if it == 0 and not img:
+        log(dict(stage=f"{a.stage}_collect", iter=it, teacher_share=beta, hard_weighted=a.hard, collect_s=round(time.time() - t, 1), **res))
+        if it == 0 and not img and not a.init:
             student.norm.fit(d[0])
         if it == 0 and img:
             k = [x * env.n for x in (0, 10, 20, 35)]
             imageio.imwrite(HERE / f"{a.tag}_inputs.png", np.concatenate([np.concatenate(
-                [np.concatenate([d[2][s + w].numpy(), np.pad(d[3][s + w].numpy(), ((15, 15), (0, 0), (0, 0)))], 1) for w in range(4)], 1) for s in k], 0))
+                [np.concatenate([d[2][s + w].numpy(), np.pad(d[3][s + w].numpy(), ((0, 120 - d[3].shape[1]), (0, 0), (0, 0)))], 1) for w in range(4)], 1) for s in k], 0))
         if img:
             opt = torch.optim.AdamW([dict(params=student.low.parameters(), lr=1e-4),
                                      dict(params=[p for k_, p in student.named_parameters() if not k_.startswith("low.")], lr=5e-4)], weight_decay=1e-5)
         else:
-            opt = torch.optim.AdamW(student.parameters(), lr=1e-3)
+            opt = torch.optim.AdamW(student.parameters(), lr=3e-4 if a.init else 1e-3)
         sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda u: 0.02 + 0.98 * 0.5 * (1 + np.cos(np.pi * u / n_up)))
         sizes = np.array([len(x[0]) for x in DATA], dtype=np.float64)
         t, tot = time.time(), 0.0
