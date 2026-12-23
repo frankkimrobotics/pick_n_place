@@ -71,6 +71,21 @@ class LowNet(nn.Module):
         return self.pi(self.norm(low))
 
 
+def widen(sd, prefix, n_in, std=0.1):
+    """state dict of a Norm + mlp whose first layer takes n_in inputs: the added inputs start with zero weight, so the
+    network computes exactly what it did before. prefix: name of the mlp ("pi", "v")"""
+    sd = dict(sd)
+    w = sd[f"{prefix}.0.weight"]
+    k = n_in - w.shape[1]
+    assert k >= 0
+    sd[f"{prefix}.0.weight"] = torch.cat([w, torch.zeros(len(w), k, device=w.device)], 1)
+    if len(sd["norm.mean"]) < n_in:
+        k = n_in - len(sd["norm.mean"])
+        sd["norm.mean"] = torch.cat([sd["norm.mean"], torch.zeros(k, device=w.device)])
+        sd["norm.std"] = torch.cat([sd["norm.std"], torch.full((k,), std, device=w.device)])
+    return sd
+
+
 class ClutterStudent(nn.Module):
     """low policy + image correction (last layer starts at zero, so it starts as the low policy)"""
 
@@ -90,8 +105,13 @@ class ClutterStudent(nn.Module):
 class Senses:
     """what the student gets from the env: low-dimensional inputs, and (with cameras) the image pipeline"""
 
-    def __init__(self, env, second="zed"):
+    def __init__(self, env, second="zed", tau_hist=0):
         self.env, self.second = env, second
+        self.tau_hist = tau_hist  # number of earlier joint-torque readings appended to the inputs (contact is a change over time)
+        self.cue_err_max = torch.zeros(3, device=env.dev)  # extra error of the cue only, uniform +- per axis; the teacher does not get it
+        self.cue_err = torch.zeros(env.n, 3, device=env.dev)
+        self.cue_err_fn = None  # tests: fixed error instead of a random one
+        self.hist, self.last_t = torch.zeros(env.n, tau_hist + 1, 6, device=env.dev), torch.full((env.n,), -1, device=env.dev)
         self.cue = torch.zeros(env.n, 3, device=env.dev)
         self.zed_prev = None
 
@@ -100,13 +120,23 @@ class Senses:
         first = e.t == 0
         if bool(first.any()):
             noise = torch.randn(e.n, 3, device=e.dev) * e.p["perc_noise"][:, None]
-            self.cue = torch.where(first[:, None], e.o_top + e.perc_bias + noise, self.cue)
+            err = (torch.rand(e.n, 3, device=e.dev) * 2 - 1) * self.cue_err_max if self.cue_err_fn is None else self.cue_err_fn()
+            self.cue_err = torch.where(first[:, None], err, self.cue_err)
+            self.cue = torch.where(first[:, None], e.o_top + e.perc_bias + noise + self.cue_err, self.cue)
         prop = e.obs_prop()
         tcp, axis, _ = e.kin.tcp(prop[:, :6])  # forward kinematics of the ENCODER reading
         # joint torque feedback, as the real drives stream it (the repo confirms contact on the J2 / J3 torque rise,
         # contact_detector.py). Reading noise TAU_NOISE is ASSUMED.
         tau = e.jf[:, :6] + torch.randn(e.n, 6, device=e.dev) * TAU_NOISE
-        return torch.cat([prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.bin_xy - tcp[:, :2], tau / 10.0], 1)
+        out = [prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.bin_xy - tcp[:, :2], tau / 10.0]
+        if self.tau_hist:  # newest first; a second call within the same decision replaces the newest entry, it does not shift
+            moved = (e.t != self.last_t)[:, None, None]
+            self.hist = torch.where(moved, torch.roll(self.hist, 1, 1), self.hist)
+            self.hist[:, 0] = tau
+            self.hist = torch.where(first[:, None, None], tau[:, None], self.hist)
+            self.last_t = e.t.clone()
+            out.append((self.hist[:, 1:] - tau[:, None]).flatten(1) / 10.0)
+        return torch.cat(out, 1)
 
     def images(self):
         e = self.env

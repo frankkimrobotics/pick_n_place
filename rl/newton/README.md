@@ -502,3 +502,33 @@ $PY finetune_student_rl.py --init s3b_student_low.pt --tag s5b_student --iters 1
 
 4096 worlds each. Gate (teacher - 2 = 94 %, no constraint worse): missed by 1.5 points, and the plunger end stop and the
 crushed empty boxes got worse (the policy presses harder to seal). Best student so far.
+
+### Target offset and height-error training (2026-12-23)
+
+Continuation of 5b for 100 iterations (`s5c_student_low.pt`): 93.1 % placed under DR, 98.5 % nominal, 0.9 points under the gate.
+
+A hidden offset between the target cue and the object (`student_offset_test.py z|xy tag:torque_history`; ~290-440 episodes per
+value, all other DR on; z > 0 = target believed too high, the cup stops short). `s6h` was trained with cue height errors up to
++-20 mm, +-5 mm sideways and three earlier torque readings as inputs; the teacher keeps the true height.
+
+| offset | s5c, height | s6h, height | s5c, sideways | s6h, sideways |
+|---|---|---|---|---|
+| -20 mm | 83 % | 84 % | | |
+| -10 mm | 85 % | 84 % | | |
+| 0 | 95 % | 87 % | 94 % | 82 % |
+| 5 mm | 89 % | 79 % | 90 % | 81 % |
+| 10 mm | 39 % | 86 % | 85 % | 77 % |
+| 15 mm | | | 63 % | 53 % |
+| 20 mm | 0.2 % | 53 % | 43 % | 36 % |
+
+`s6h` is NOT adopted: it learned to press to the plunger end stop (71 % of episodes under DR, was 18 %) and crushes 80 % of the empty
+boxes (was 10 %). The next run adds `--press_pen`.
+
+Collapse at the start of PPO: every world starts in the reach phase, so the first batches contain no carry and the policy
+forgets it. 256 worlds, 12 iterations: 48 % placed under DR without a burn-in, 88 % with `--burn 150`. Likely also the cause of the first
+stage 5 collapse.
+
+Failure monitor (`student_monitor_test.py`): a network on the student's own inputs only, predicting "will be placed"; 768 held-out
+episodes, 193 failures, cue errors +-20 mm height and +-10 mm sideways. AUC 0.55 at the start, 0.82 at 2.5 s, 0.88 at 3 s. At a
+threshold set for 5 % false alarms on the training episodes: 62 % of failures caught, 9 % false alarms, median lead 9 s before the
+episode ended (most failures end in a time-out, so the lead is long by construction).
