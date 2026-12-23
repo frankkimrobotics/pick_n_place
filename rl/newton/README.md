@@ -578,3 +578,35 @@ Joint speed above 44 deg/s: 0.1 % of episodes with the stop, 0.15 % without (DR 
 Costs and limits: 1.3 s per pick. A target believed 20 mm too low still crushes 71 % of the empty boxes, because contact comes before the
 creep has a baseline. Sideways error is not addressed. The torque noise (0.2 N m per reading, 10 independent readings per decision) and
 the joint friction model decide whether 1.4 N is detectable; both must be measured on the arm in free descents before use there.
+
+## 12. Wrist camera as the online controller (2026-12-23)
+
+`wrist_servo.py`: every 100 ms decision a network measures the target's pick point relative to the cup from the wrist image (rendered
+640x480, averaged to 320x240, one decision old, paired with the encoder reading of its own time). A per-axis filter fuses the measurements
+in the robot frame and moves the target cue that student `s5c` and the creep of `contact_stop.py` steer on. From contact on the target is
+frozen. The initial cue only says WHICH object. The policy itself is unchanged.
+
+```bash
+$PY wrist_servo.py --train                         # wrist_servo.pt
+$PY wrist_servo_eval.py 512 901 stop,servo         # closed loop, with and without the camera
+$PY render_wrist_servo.py /tmp                     # wrist_servo.mp4
+```
+
+Training: 80,033 frames, 7000 steps, supervised on the true pick point; cue errors up to 30 mm sideways and +-20 mm in height, light, colour,
+camera mount +-3 mm / +-1 deg. `wrist_servo.pt` is round 1 only; the second round (network in the loop) crashed on a camera-mount check, since
+fixed, and was not rerun. The network's variance is too small on held-out frames, so it is multiplied by 6 (`VAR_SCALE`).
+
+Closed loop, DR, height error uniform +-20 mm, seeds 901 and 902, 256 scenes per row, target object placed:
+
+| sideways error | contact stop only | + wrist camera |
+|---|---|---|
+| 0 | 93 % | 96.5 % |
+| 10 mm | 80 % | 92 % |
+| 20 mm | 35 % | 94 % |
+| 30 mm | 15 % | 95 % |
+| all (1024), any object placed | 55.7 % | 94.3 % |
+
+Remaining sideways error at the press: median 1.5-2.2 mm, 94 % of picks under 5 mm. No time cost (7.8-7.9 s per pick).
+
+Limits: with the images of another scene it places 21 %: there is no check that an image makes sense. Trained on primitive shapes in
+rendered images only, never on a real image. The ZED cue must be within about 30 mm; larger errors are untested.

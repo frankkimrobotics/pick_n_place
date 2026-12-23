@@ -3,8 +3,8 @@
 
 Twin drive, safety filter, timing and the drive / latency DR are the ones of batch_env.py (same code path, re-used).
 
-    ~/venvs/newton19/bin/python clutter_env.py --nworld 256 --expert
-    ~/venvs/newton19/bin/python clutter_env.py --nworld 256 --bench [--camera]
+    $PY clutter_env.py --nworld 256 --expert
+    $PY clutter_env.py --nworld 256 --bench [--camera]
 """
 
 import argparse
