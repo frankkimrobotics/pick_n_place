@@ -9,9 +9,11 @@ predicted tip. The rigid correction T_corr (Kabsch) maps camera-derived tip
 positions onto FK truth; the new extrinsic T_corr @ T_old overwrites
 outputs/extrinsics_d435.json (old file backed up).
 
-FK-vs-physical-tip: the calibrated just-touch depth (TOUCH_CALIB=0.019) means
-the physical cup tip sits 19 mm below the URDF tcp frame; FK targets are
-shifted accordingly before matching.
+FK-vs-physical-tip: at just-touch the FK tcp is below the surface, so the physical
+cup tip sits ABOVE the URDF tcp frame; FK targets are shifted accordingly before
+matching. (Until 2026-12-23 the shift went the other way.) The amount is planner_tcp_len
+- lip_len_extended from tool_calib.json. While the lip length is not measured, the touch
+depth stands in for it; that number contains camera error, so --write is refused.
 
     python3 calib_cup_sweep.py --exec
 """
@@ -32,7 +34,8 @@ import config as C                                          # noqa: E402
 from latency_common import (close_sender, fk, plan_joint, plan_pose, qrad,  # noqa: E402
                             read_state, stream_at)
 
-TIP_BELOW_TCP = 0.019
+LIP = C.tool_calib.LIP_LEN_EXTENDED
+TIP_ABOVE_TCP = C.TOUCH_DEPTH if LIP is None else C.PLANNER_TCP_LEN - LIP
 SCRATCH = os.environ.get("CAL_SCRATCH", "/tmp/cup_sweep")
 POSES = [                     # xy spread + two heights for rotation observability
     (0.30, -0.12, 0.10), (0.30, 0.12, 0.10),
@@ -103,6 +106,8 @@ def main():
     ap.add_argument("--translation-only", action="store_true")
     ap.add_argument("--write", action="store_true", help="write new extrinsic")
     a = ap.parse_args()
+    if a.write and LIP is None:
+        sys.exit("--write needs lip_len_extended in tool_calib.json (measure flange to cup lip, spring extended)")
     os.makedirs(SCRATCH, exist_ok=True)
     ext_path = os.path.join(C.OUT_DIR, "extrinsics_d435.json")
     ext = json.load(open(ext_path))
@@ -127,7 +132,7 @@ def main():
         time.sleep(0.8)
         qd_here, _ = read_state()
         p_fk = np.array(fk(qd_here))
-        p_tip_fk = p_fk - np.array([0, 0, TIP_BELOW_TCP])
+        p_tip_fk = p_fk + np.array([0, 0, TIP_ABOVE_TCP])
         pbs = [cloud_base(capture(f"pose{i}_{k}"), Tbc) for k in range(3)]
         pb = np.concatenate(pbs)
         det = find_tip(pb, p_tip_fk)

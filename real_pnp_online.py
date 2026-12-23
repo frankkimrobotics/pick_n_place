@@ -30,7 +30,7 @@ from latency_common import (CMD_LOG, StreamRecorder, close_sender,  # noqa: E402
                             stream_at)
 from joint_conventions import rad_to_linuxcnc_deg           # noqa: E402
 
-TOUCH_CALIB = 0.019        # FK tip this far below surface = just-touch
+TOUCH_CALIB = C.TOUCH_DEPTH    # FK tip this far below the measured surface = just-touch (tool_calib.json)
 PRESS_EXTRA = 0.004        # press a little past just-touch for the seal
 ABS_FLOOR = -0.03
 ELBOW = (70.0, 145.0)

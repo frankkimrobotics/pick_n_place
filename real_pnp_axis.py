@@ -31,6 +31,9 @@ from latency_common import (CMD_LOG, StreamRecorder, close_sender,  # noqa: E402
 from real_pnp_online import check_box, suction, suction_events, plot  # noqa: E402
 from real_pnp_servo import T_TCP_CAM, _CAP_SRC, fk_T  # noqa: E402
 
+# NOT taken from tool_calib.json: this script puts the tip BELOW the tcp, the opposite of every other touch script
+# (real_pnp_servo.py presses to top - 0.035, this one to top + 0.005). It aims with handeye_corrected.json, whose
+# translation was adjusted to match a pixel. Left as it was; changing the sign lowers the press by 38 mm.
 TIP_BELOW_TCP = 0.019
 TIP_PX = (320.0, 490.0)        # user-observed contact pixel at tip depth
 

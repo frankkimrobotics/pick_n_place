@@ -234,7 +234,7 @@ def main():
         ang = max(math.degrees(math.acos(np.clip(a @ b, -1, 1))) for a in axes for b in axes)
         print(f"camera optical-axis spread across views: {ang:.0f} deg (more = better conditioned)")
 
-        boards_cur = [s["T_base_tcp"] @ C.T_TCP_CAM @ s["T_cam_target"] for s in samples]
+        boards_cur = [s["T_base_tcp"] @ SH @ C.T_TCP_CAM @ s["T_cam_target"] for s in samples]
         _, spread_cur = avg_pose(boards_cur)
         print(f"data check: board-spread under CURRENT extrinsic = {spread_cur:.1f} mm")
 
@@ -259,7 +259,7 @@ def main():
         print("T_tcp_cam =\n", np.array2string(T_tcp_cam, precision=6, suppress_small=True))
         print("cam origin in tcp (mm):", np.round(T_tcp_cam[:3, 3] * 1000, 2).tolist())
         print("rpy zyx (deg):", np.round(R_to_rpy_deg(T_tcp_cam[:3, :3]), 2).tolist())
-        cur = C.T_TCP_CAM
+        cur = SH @ C.T_TCP_CAM            # the solution is relative to the CURRENT planner tcp, so compare in that frame
         dpos = np.linalg.norm(T_tcp_cam[:3, 3] - cur[:3, 3]) * 1000
         dang = np.degrees(np.arccos(np.clip((np.trace(cur[:3, :3].T @ T_tcp_cam[:3, :3]) - 1) / 2, -1, 1)))
         print(f"vs current: dpos={dpos:.1f}mm drot={dang:.2f}deg")
@@ -267,7 +267,7 @@ def main():
         stamp = time.strftime("%Y%m%d_%H%M%S")
         out = os.path.join(C.OUT_DIR, f"handeye_{stamp}.json")
         json.dump({"method": name, "spread_mm": spread, "spread_current_mm": spread_cur,
-                   "axis_spread_deg": ang, "n_samples": len(samples), "T_tcp_cam": T_tcp_cam.tolist(),
+                   "axis_spread_deg": ang, "tcp_len": C.PLANNER_TCP_LEN, "n_samples": len(samples), "T_tcp_cam": T_tcp_cam.tolist(),
                    "cam_origin_in_tcp_mm": (T_tcp_cam[:3, 3] * 1000).tolist(),
                    "square": args.square, "marker": args.marker,
                    "samples": [{"label": s["label"], "reproj": s["reproj"], "n_corners": s["n_corners"],
@@ -276,7 +276,11 @@ def main():
                   open(out, "w"), indent=2)
         print(f"saved -> {out}")
         if args.apply and spread < 5.0:
-            _patch_config(T_tcp_cam); print("config.py T_TCP_CAM updated.")
+            # the samples hold FK at the current tcp, so the matrix belongs to that length: both are written together,
+            # otherwise CAM_TCP_Z_SHIFT would be applied on top of a calibration that already contains it
+            _patch_config(T_tcp_cam); C.tool_calib.update(handeye_tcp_len=C.PLANNER_TCP_LEN)
+            print(f"config.py T_TCP_CAM updated; handeye_tcp_len = {C.PLANNER_TCP_LEN} (camera shift 0). "
+                  f"Measure touch_depth again (calib_touch.py): the old one belongs to the old camera pose.")
         elif args.apply:
             print(f"NOT applying: spread {spread:.1f}mm not clearly good enough.")
     finally:

@@ -1,0 +1,7 @@
+{
+  "planner_tcp_len": 0.135,
+  "handeye_tcp_len": 0.145,
+  "touch_depth": 0.019,
+  "sim_tip_len": 0.115,
+  "lip_len_extended": null
+}

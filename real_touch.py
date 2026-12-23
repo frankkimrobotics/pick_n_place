@@ -41,7 +41,7 @@ from joint_conventions import linuxcnc_deg_to_rad, rad_to_linuxcnc_deg
 
 PI = "10.0.0.27"
 DOWN = list(map(float, R_to_quat_wxyz(R_from_two_axes(np.array([0, 0, -1.0])))))
-DESCEND_BELOW = 0.019          # calib_touch: FK tip this far below surface = just-touch
+DESCEND_BELOW = C.TOUCH_DEPTH      # FK tip this far below the measured surface = just-touch (tool_calib.json)
 ABS_FLOOR = -0.03              # never command FK tip below this (table at -0.10)
 ELBOW = (70.0, 145.0)          # |j2|, |j3| limits (deg, LinuxCNC frame)
 

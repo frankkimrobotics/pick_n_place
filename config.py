@@ -7,14 +7,18 @@ Everything is grounded in the existing (un-edited) repo assets:
   * joint conventions (home pose, joint order)
 
 Frames & conventions (verified against the repo):
-  * cuRobo ee_link = "tcp" = the real suction-cup tip (0.145 m below the flange,
+  * cuRobo ee_link = "tcp" = nominal suction-cup tip (length: tool_calib.json;
     tcp +Z is the approach axis and points DOWN at home-ish poses).
   * Quaternions are wxyz:  pose = [x, y, z, qw, qx, qy, qz], metres.
   * Joints are URDF radians, order [joint1 .. joint6].
   * T_base_cam = FK_tcp(q) @ T_tcp_cam.  Camera optical frame: +X right, +Y down, +Z fwd.
 """
 import os
+import sys
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tool_calib  # noqa: E402  the suction-tool lengths
 
 # --------------------------------------------------------------------------- #
 # Paths into the existing repo (read-only; never edited)
@@ -46,20 +50,15 @@ T_TCP_CAM = np.array([
     [ 0.00000000,  0.00000000,  0.00000000,  1.00000000],
 ], dtype=np.float64)
 
-# T_TCP_CAM was calibrated with the tcp at HANDEYE_TCP_LEN below the flange. The real
-# robot's planner tcp was later shortened to PLANNER_TCP_LEN (URDF tcp_joint) so the
-# planned tcp matches the physical cup tip. Because camera pose is computed as
-# fk(tcp) @ T_tcp_cam, a consistent correction of (HANDEYE_TCP_LEN - PLANNER_TCP_LEN)
-# along the tcp +Z axis must be applied so perception stays accurate after the change.
-HANDEYE_TCP_LEN = 0.145          # tcp length when the hand-eye was calibrated (camera pose ref; unchanged)
-PLANNER_TCP_LEN = 0.135          # current URDF/planner tcp length (must match the URDF tcp_joint).
-                                 # RE-CALIBRATED 2026-07-01: a J2-shoulder-torque floor touch-test
-                                 # (calib_z.py) showed the suction cup had shortened ~10 mm (compression
-                                 # set from repeated presses) since 2026-06-27, so touches landed high /
-                                 # missed. URDF tcp_joint 0.145 -> 0.135; validated: cup now first-touches
-                                 # the table at model z ~ 0. Camera unchanged, so the 10 mm gap to
-                                 # HANDEYE_TCP_LEN is corrected below.
-CAM_TCP_Z_SHIFT = HANDEYE_TCP_LEN - PLANNER_TCP_LEN   # = 0.010 -> corrects fk(tcp)@T_tcp_cam for the shorter tcp
+# Camera pose = fk(tcp) @ shift(CAM_TCP_Z_SHIFT) @ T_TCP_CAM. The shift is the difference between the tcp length that
+# belongs to T_TCP_CAM and the planner's tcp length; both live in tool_calib.json.
+# OPEN: the matrix above is not the saved result of the 2026-07-03 run (it differs by 10.6 mm and 4 deg; changed in the
+# 2026-11-07 commit without a note), so the length it belongs to is not known. 0.145 is kept, which leaves every camera pose as it was.
+# A new calib_handeye.py --apply run settles it: it writes the matrix and its tcp length together (shift = 0).
+HANDEYE_TCP_LEN = tool_calib.HANDEYE_TCP_LEN
+TOUCH_DEPTH = tool_calib.TOUCH_DEPTH
+PLANNER_TCP_LEN = tool_calib.PLANNER_TCP_LEN      # must match the URDF tcp_joint: python3 tool_calib.py
+CAM_TCP_Z_SHIFT = HANDEYE_TCP_LEN - PLANNER_TCP_LEN
 
 # --------------------------------------------------------------------------- #
 # D405 colour intrinsics (from d405_intrinsics.json)

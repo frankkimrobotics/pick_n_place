@@ -44,7 +44,7 @@ MESH_DIR = os.path.join(SIM_DIR, "meshes")
 REVOLUTE = {"revolute", "continuous"}
 
 # sim-only tip override (visible cup surface, not the planner's calibrated tcp)
-SIM_TIP_Z = {"tcp": -0.115, "eef": -0.105}
+SIM_TIP_Z = {"tcp": -C.tool_calib.SIM_TIP_LEN, "eef": -0.105}
 
 # cluttered objects on the table: name, shape, size, pos, rgba
 OBJECTS = [

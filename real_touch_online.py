@@ -29,7 +29,7 @@ from latency_common import (CMD_LOG, StreamRecorder, close_sender, fk,  # noqa: 
                             plan_joint, plan_pose, qrad, read_state,
                             stream_at)
 
-DESCEND_BELOW = 0.019      # calib_touch: FK tip this far below top = just-touch
+DESCEND_BELOW = C.TOUCH_DEPTH      # FK tip this far below the measured surface = just-touch (tool_calib.json)
 ABS_FLOOR = -0.03
 ELBOW = (70.0, 145.0)
 DETECT_BOX = dict(x=(0.22, 0.52), y=(-0.28, 0.28), z=(-0.02, 0.15))

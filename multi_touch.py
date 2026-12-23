@@ -69,7 +69,7 @@ def main():
     ap.add_argument("--v-des", type=float, default=6.0)
     ap.add_argument("--v-touch", type=float, default=2.5)
     ap.add_argument("--standoff", type=float, default=0.05)
-    ap.add_argument("--descend-below", type=float, default=0.019,
+    ap.add_argument("--descend-below", type=float, default=C.TOUCH_DEPTH,
                     help="descend the FK tip this far below the measured surface (m); = TCP offset for a just-touch")
     ap.add_argument("--abs-floor", type=float, default=-0.03, help="SAFE absolute z stop (m), above the table -0.10")
     ap.add_argument("--scouts",

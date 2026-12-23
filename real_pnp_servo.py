@@ -27,7 +27,7 @@ from latency_common import (CMD_LOG, StreamRecorder, close_sender, rpc,  # noqa:
 from joint_conventions import rad_to_linuxcnc_deg           # noqa: E402
 from real_pnp_online import check_box, suction, suction_events, plot  # noqa: E402
 
-TIP_BELOW_TCP = 0.019
+TOUCH_DEPTH = C.TOUCH_DEPTH    # FK tcp this far below the measured surface = just-touch (tool_calib.json)
 _HE = os.path.join(HERE, "outputs", "handeye_corrected.json")
 if not os.path.exists(_HE):
     _HE = os.path.join(HERE, "outputs", "handeye_20260703_004118.json")
@@ -161,7 +161,7 @@ def main():
               f"(D435 was ({ox:.3f},{oy:.3f}) top {otop:.3f})")
         leg("center", [bx, by, btop + 0.05], 4.0)
         print("[press] descend to press", flush=True)
-        descend_press(bx, by, max(btop - TIP_BELOW_TCP - 0.016, -0.005))
+        descend_press(bx, by, max(btop - TOUCH_DEPTH - 0.016, -0.005))
         suction(True)
         time.sleep(2.5)
         leg("lift", [bx, by, 0.20], 3.0)
@@ -176,7 +176,7 @@ def main():
             print("[gripcheck] clear — transporting", flush=True)
             leg("transit", [px, py, 0.20], 5.0)
             print("[place] descend", flush=True)
-            descend_press(px, py, btop - TIP_BELOW_TCP + 0.004)
+            descend_press(px, py, btop - TOUCH_DEPTH + 0.004)
             suction(False)
             time.sleep(1.2)
             leg("retreat", [px, py, 0.15], 3.0)
