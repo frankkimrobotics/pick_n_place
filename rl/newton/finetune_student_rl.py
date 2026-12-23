@@ -19,7 +19,7 @@ import torch
 import torch.nn.functional as F
 
 from clutter_env import EP_LEN, ClutterEnv, evaluate
-from distill_clutter_student import LowNet, Senses
+from distill_clutter_student import LowNet, Senses, loss_fn
 from policies import Teacher
 
 HERE = Path(__file__).parent
@@ -35,6 +35,8 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=3e-5)
     ap.add_argument("--bc0", type=float, default=2.0, help="imitation weight at the start")
     ap.add_argument("--bc_end", type=float, default=0.7, help="fraction of the run at which the imitation weight reaches 0")
+    ap.add_argument("--bc_floor", type=float, default=0.5, help="imitation weight never drops below this")
+    ap.add_argument("--vf_warm", type=int, default=20, help="iterations in which only the critic and the imitation term are trained")
     ap.add_argument("--mem", type=float, default=0.4)
     a = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(a.mem)
@@ -74,16 +76,17 @@ if __name__ == "__main__":
                          min_static_mm=round(st["min_static"] * 1000, 1), max_plunger_mm=round(st["max_x"] * 1000, 1)))
         env.set_dr(True)
 
-    log(dict(stage="setup", init=a.init, nworld=n, iters=a.iters, log_std=a.log_std, bc0=a.bc0))
+    log(dict(stage="setup", init=a.init, nworld=n, iters=a.iters, log_std=a.log_std, bc0=a.bc0, bc_floor=a.bc_floor, vf_warm=a.vf_warm, lr=a.lr))
     final("before")
-    rollout, epochs, minib, gamma, lam, clip, vf_warm = 32, 4, 8, 0.99, 0.95, 0.2, 4
+    rollout, epochs, minib, gamma, lam, clip, vf_warm = 32, 4, 8, 0.99, 0.95, 0.2, a.vf_warm
+    best = (-1.0, copy.deepcopy(actor.state_dict()))
     env.reset(torch.ones(n, dtype=torch.bool, device=dev))
     sens.low()  # reads the target cue while every world is at t = 0
     env.t.copy_(torch.randint(1, EP_LEN, (n,), device=dev))  # de-synchronise the episodes
     ep = dict(n=0, success=0)
     steps, t0 = 0, time.time()
     for it in range(a.iters):
-        bc_w = a.bc0 * max(0.0, 1.0 - it / (a.bc_end * a.iters))
+        bc_w = max(a.bc_floor, a.bc0 * max(0.0, 1.0 - it / (a.bc_end * a.iters)))
         OL = torch.zeros(rollout, n, actor.norm.mean.shape[0], device=dev)
         OP = torch.zeros(rollout, n, env.obs_priv().shape[1], device=dev)
         A, TA = torch.zeros(rollout, n, 7, device=dev), torch.zeros(rollout, n, 7, device=dev)
@@ -118,7 +121,7 @@ if __name__ == "__main__":
                 ratio = (d.log_prob(ac[idx]).sum(-1) - lp[idx]).exp()
                 pl = -torch.min(ratio * ad[idx], ratio.clamp(1 - clip, 1 + clip) * ad[idx]).mean()
                 vl = F.mse_loss(critic.value(op[idx]), rt[idx])
-                bc = F.mse_loss(mu, ta[idx])
+                bc = loss_fn(mu, ta[idx])  # the robust loss of the distillation: plain MSE let outliers drag the policy
                 loss = (0.0 if it < vf_warm else 1.0) * pl + 0.5 * vl + bc_w * bc
                 opt.zero_grad()
                 loss.backward()
@@ -128,6 +131,10 @@ if __name__ == "__main__":
             log(dict(stage="student_ppo", iter=it + 1, steps=steps, sps=round(steps / (time.time() - t0)), bc_weight=round(bc_w, 3),
                      train_success=round(ep["success"] / max(1, ep["n"]), 4), train_eps=ep["n"], mean_r=round(float(R.mean()), 4),
                      vloss=round(float(vl), 4), dist_to_teacher=round(float(bc), 5), std=round(float(log_std.exp().mean()), 4)))
+            if it >= 9 and ep["success"] / max(1, ep["n"]) > best[0]:  # the first episodes are cut short by the de-synchronisation
+                best = (ep["success"] / max(1, ep["n"]), copy.deepcopy(actor.state_dict()))
+                torch.save(best[1], HERE / f"{a.tag}_low.pt")
             ep = dict(n=0, success=0)
-            torch.save(actor.state_dict(), HERE / f"{a.tag}_low.pt")
+    actor.load_state_dict(best[1])  # the checkpoint with the best training success, not the last one
+    log(dict(stage="best", train_success=round(best[0], 4)))
     final("after")

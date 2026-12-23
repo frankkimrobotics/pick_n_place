@@ -1,13 +1,10 @@
 # MyCobot Pro 630 twin in Newton 1.9: ZED + mast, batched RL teacher, student design
 
-Lives in `rl/newton/` of `frankkimrobotics/pick_n_place`; scene, drive model and limits are read from the repo root
-(`sim_robot_mjcf.py`, `realsim/`, `rim_seal.py`), which this folder does not modify.
-Python: a Newton 1.9.0 venv (warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), written `$PY` below; `LD_PRELOAD` unset.
-Developed on an NVIDIA GB10 (aarch64). Not registered in `tasks.toml` / `pnp.config` yet.
+Scene and limits come from `frankkimrobotics/pick_n_place` (cloned at `~/src/frankkimrobotics/pick_n_place`, not modified).
+Python: `$PY` (Newton 1.9.0, warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), `LD_PRELOAD` unset.
 
-Status (2026-12-22): single-box teacher (sections 2-4) and cluttered-scene teacher (sections 6-7) trained and evaluated
-with domain randomisation. A student for the cluttered scene (wrist 640x480 + ZED images) is distilled: section 8. `distill_student.py` is the
-earlier single-box design and was never run.
+Status (2026-12-22): teacher trained and evaluated with domain randomisation. **Student not trained** (the RGB resolution
+is still open); its code and vision DR are in place as design only.
 
 ## Files
 
@@ -185,7 +182,7 @@ PPO end to end at 4096 worlds: 14 700 decisions/s. Capturing the physics step as
 ## 5. Run
 
 ```bash
-cd rl/newton; unset LD_PRELOAD; PY=<newton 1.9 venv>/bin/python
+cd ~/src/frankkimrobotics/newton_mycobot; unset LD_PRELOAD; PY=$PY
 $PY zed_scene.py                                  # zed_view.png, zed_views_batched.png, zed_overview.png
 $PY batch_env.py --nworld 4096 --bench            # throughput
 $PY batch_env.py --nworld 256 --expert            # scripted expert
@@ -482,3 +479,26 @@ Stage 5 after them: nominal 95.0 -> 98.0 %, sealing under DR 88 -> 94 %, but und
 seal, with joint speed up to 76 deg/s, contact with table / bin / mast (-1.6 mm) and the end stop in 27 % of episodes.
 `s5_student_low.pt` is not adopted. Not diagnosed further; the speed peak points to a closed loop that is unstable for part
 of the randomised drive parameters.
+
+### Stage 5 rerun (2026-12-22): 92.5 % under DR
+
+Diagnosis of the first stage 5 run (failure analysis + trace, 1024 worlds): it was not the drive parameters. The policy sealed,
+then hovered ~0.4 m from the bin until the time-out; bin on the far side of the target 23 % placed vs 62 % near side. Training
+success was already 34 % at iteration 10, while its starting policy (3b) places 75 % under the same action noise, so the
+damage happened in the first PPO updates. Suspected (not separated): critic warm-up of only 4 iterations after copying the
+teacher's critic, and a plain-MSE imitation term dominated by outliers.
+
+Changes in `finetune_student_rl.py`: `--vf_warm 20` (critic + imitation only), imitation term = the distillation loss
+(smooth-L1 on joints), `--bc_floor 0.5` (imitation weight never reaches 0), the checkpoint with the best training success is kept.
+
+```bash
+$PY finetune_student_rl.py --init s3b_student_low.pt --tag s5b_student --iters 100
+```
+
+| | placed DR | placed nominal | sealed DR | time-outs DR | cylinder DR | total time DR | end stop DR | empty box crushed DR | peak joint speed DR | min static clearance DR |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3b (start) | 79.3 % | 95.0 % | 88.2 % | 15.6 % | 58 % | 6.93 s | 8.0 % | 6.9 % | 47.4 deg/s | 1.0 mm |
+| 5b (`s5b_student_low.pt`) | 92.5 % | 98.0 % | 95.9 % | 4.3 % | 82 % | 6.62 s | 20.5 % | 13.7 % | 45.4 deg/s | 2.6 mm |
+
+4096 worlds each. Gate (teacher - 2 = 94 %, no constraint worse): missed by 1.5 points, and the plunger end stop and the
+crushed empty boxes got worse (the policy presses harder to seal). Best student so far.
