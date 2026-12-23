@@ -524,6 +524,12 @@ value, all other DR on; z > 0 = target believed too high, the cup stops short). 
 `s6h` is NOT adopted: it learned to press to the plunger end stop (71 % of episodes under DR, was 18 %) and crushes 80 % of the empty
 boxes (was 10 %). The next run adds `--press_pen`.
 
+`s6i` (100 more iterations from `s6h` with `--press_pen 0.5`) is NOT adopted either: the press penalty fixed the crushing (end stop
+9 % under DR, crushed 1.3 %) but removed the height robustness. 88.5 % placed under DR, 97.9 % nominal; with cue errors 61 % under DR
+(`s6h` 80 %). Height -20/-10/-5/0/+5/+10/+20 mm: 86/84/86/93/81/34/0 %; sideways 0/5/10/15/20/30 mm: 92/86/80/61/39/17 %. Pressing deep
+and pressing gently pull against each other when the policy only has the wrong height and noisy torques; `s5c` stays the student, and a
+contact stop in the executor is the next thing to try.
+
 Collapse at the start of PPO: every world starts in the reach phase, so the first batches contain no carry and the policy
 forgets it. 256 worlds, 12 iterations: 48 % placed under DR without a burn-in, 88 % with `--burn 150`. Likely also the cause of the first
 stage 5 collapse.
