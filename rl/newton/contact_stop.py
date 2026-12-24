@@ -22,7 +22,7 @@ LAG, WIN, SKIP = 2, 4, 2  # baseline = mean of the WIN readings that are at leas
 
 
 class ContactStop:
-    def __init__(self, env, sn, act, v=0.02, f_on=1.4, h_in=0.050, h_creep=0.030, h_out=-0.028, xy_in=0.015, model_err=0.10, hold=4, f_keep=1.0, clock=True):
+    def __init__(self, env, sn, act, v=0.02, f_on=1.4, h_in=0.050, h_creep=0.030, h_out=-0.028, xy_in=0.015, model_err=0.10, hold=4, f_keep=1.0, clock=True, ease=0.0, press=0.0):
         self.e, self.sn, self.act = env, sn, act
         T = lambda x: torch.as_tensor(x, device=env.dev, dtype=torch.float32).expand(env.n).clone()  # every setting may differ per world
         self.v, self.f_on, self.h_in, self.h_creep, self.h_out, self.xy_in, self.model_err = T(v), T(f_on), h_in, T(h_creep), h_out, xy_in, model_err
@@ -33,6 +33,7 @@ class ContactStop:
         self.gm = torch.ones(n, NJ, device=d)
         self.W = torch.tensor(W_FREE, device=d)
         self.f_keep, self.clock = f_keep, clock
+        self.ease, self.press = ease, press  # m: go back up by this much once contact is felt (light boxes) / cue this much above the contact height afterwards
         self.base0, self.cue0, self.fsum = torch.zeros(n, NJ, device=d), torch.zeros(n, device=d), torch.zeros(n, device=d)
         self.extra = torch.zeros(n, device=d)  # decisions spent creeping / holding: taken off the clock the policy sees
         self.retries = torch.zeros(n, device=d)
@@ -75,7 +76,7 @@ class ContactStop:
         x = ((self.F - PLUNGER["preload"]) / PLUNGER["k"]).clamp(0, 0.006)  # nominal spring: how far it is already pressed in
         z_new = tcp[:, 2] - TIP_R + x
         self.cue0 = torch.where(hit, sn.cue[:, 2], self.cue0)
-        sn.cue[:, 2] = torch.where(hit, z_new, sn.cue[:, 2])
+        sn.cue[:, 2] = torch.where(hit, z_new + self.press, sn.cue[:, 2])
         self.z_err[hit] = (z_new - e.o_top[:, 2])[hit]
         self.x_at[hit] = e.x_pl[hit]
         self.false_c = torch.where(first, torch.zeros_like(self.false_c), self.false_c) | (hit & (e.x_pl < 1e-4))
@@ -91,7 +92,7 @@ class ContactStop:
         self.fsum[hit] = 0.0
         self.base0 = torch.where(hit[:, None], base, self.base0)
         self.left[hit] = self.hold
-        self.z_hold = torch.where(hit, tcp[:, 2], self.z_hold)
+        self.z_hold = torch.where(hit, tcp[:, 2] + self.ease, self.z_hold)
         self.state[cr & ~hit & (h < self.h_out)] = 3
         cr = self.state == 1
         self.k[cr] += 1

@@ -1,10 +1,32 @@
 # MyCobot Pro 630 twin in Newton 1.9: ZED + mast, batched RL teacher, student design
 
 Scene and limits come from `frankkimrobotics/pick_n_place` (cloned at `~/src/frankkimrobotics/pick_n_place`, not modified).
-Python: `$PY` (Newton 1.9.0, warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), `LD_PRELOAD` unset.
+Python: `$PY` = the python of a Newton 1.9 environment (Newton 1.9.0, warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), `LD_PRELOAD` unset.
 
-Status (2026-12-22): teacher trained and evaluated with domain randomisation. **Student not trained** (the RGB resolution
-is still open); its code and vision DR are in place as design only.
+## Best model (2026-12-24)
+
+Suction-cup pick & place, wrist RGB only. Three networks plus controller code; all results are simulation only, it has not run on the real arm.
+
+| Part | File |
+|---|---|
+| policy (student s5c, no image input) | `s5c_student_low.pt` |
+| wrist camera steering, 10 Hz | `wrist_servo_div.pt`, `wrist_servo.py` |
+| "is the object on the cup?" check | `hold_check_div.pt`, `hold_check.py` |
+| contact stop from joint torques, recovery | `contact_stop.py`, `recover.py` |
+
+| Test (first episodes, everything randomised, up to 30 mm sideways / 20 mm height error) | Placed |
+|---|---|
+| original scenes, 1024 | 98.8 % |
+| varied scenes, 512, bottles still plain cylinders, books / tiles on edge still targets | 93.9 % |
+| standing bottles with a neck and cap, 152 (not trained for) | 72 % |
+
+    CLUTTER_DIVERSE=1 $PY stack_failures.py 256 971,972 recover   # varied scenes
+    $PY stack_failures.py 256 951,952,953,954 recover             # original scenes
+
+Known limits: about 1 pick in 1000 goes above 44 deg/s (up to 47 deg/s seen with bottles); the vacuum force in the simulation (20 N) is above what a 15 mm lip can hold (~18 N).
+Real wrist camera: the networks expect the 58 deg vertical view of the D405 at 848x480, centre 640x480 cut out. Its own 640x480 mode sees about 63 deg (value of the fixed D405).
+
+The sections below are the history of the work, oldest first; the student exists since section 8. Result files (`*.npz`) and the box / soft-object scripts named in section 13 are not in the repository.
 
 ## Files
 
@@ -610,3 +632,91 @@ Remaining sideways error at the press: median 1.5-2.2 mm, 94 % of picks under 5 
 
 Limits: with the images of another scene it places 21 %: there is no check that an image makes sense. Trained on primitive shapes in
 rendered images only, never on a real image. The ZED cue must be within about 30 mm; larger errors are untested.
+
+## 13. Score fix, recovery, first soft objects (2026-12-24)
+
+**Score.** `in_bin` asked for 30 mm to the bin wall: 35 of 38 "dropped" objects were lying in the bin, against its wall. Now: between the walls and
+below 0.10 m. All numbers in the sections above use the old rule and are up to ~2.5 points too low for balls and capsules (it also cost -3 in
+training). New baselines, `baselines.py 2048 941`: expert 96.0 %, teacher 97.7 %, `s5c` 94.7 %, `s5c` + contact stop 96.0 %.
+
+**Why picks got stuck.** In 25 of 25 picks parked before the grip, link 6 was at the 10 mm safety margin to the camera MAST. The policy never turns
+J6; 15-30 deg would clear it.
+
+**Recovery** (`recover.py`, around the unchanged policy): turn J6 away from the mast / bin; after the lift compare two wrist pictures (`hold_check.py`:
+is it on the cup?); if not, go back and try again, at most twice. No vacuum sensor is assumed (the cell has none). `stack_failures.py 256
+951,952,953,954 recover,servo`, same 1024 scenes, sideways error up to 30 mm, height +-20 mm:
+
+| | placed | never sealed | crushed | time |
+|---|---|---|---|---|
+| wrist camera + contact stop | 96.9 % | 19 | 7 | 7.84 s |
+| + recovery | **98.1 %** | 4 | 7 | 7.85 s |
+
+19 picks repaired, 6 broken (sign test p = 0.015). Speed above 44 deg/s in 0.1 % of episodes (0 without), clearance to table / bin / mast 8.1 mm at
+worst (5.5 without). First version was WORSE (92.0 %): single pictures called 3 % of held objects empty and the pump went off for the retry, which
+dropped them. Now the pump stays on. Two-picture check, held-out frames: held called empty 0.3 %, empty called held 0.5 %. Rendered images only.
+
+**Soft objects** (`soft_pick.py`, SolverVBD, scripted motion, one world): foam block 11.5 g / 30 kPa, ball 54 g / 100 kPa, filled pouch 120 g / 6 kPa. The
+sealed patch moves with the cup; it lets go when pull + tipping open the lip (N < 2 M / r) or it slides. Traps: a vacuum force on free nodes blows
+up; 20 iterations are far from converged (pull 1.58 N for a 0.11 N block): use 150 and a coarse mesh, and check the pull against the weight.
+Speed: ~2.4 x real time for ALL worlds together (315 nodes, 32-256 worlds) against several hundred x for the rigid scene (estimate from run times): test only, no training on it.
+
+### Empty cardboard box = the soft object that matters (user, 2026-12-24)
+
+`box_shell.py`: static thin-shell model (own code; matches plate theory within 1-2 %, 4 against 2.5 mm cells ~5 % apart in force). `box_sweep.py 64`: random boxes
+(sizes of `empty_box`, board 0.3-0.6 mm, 2-4 GPa, taped or tuck lid; ASSUMED). Dent at 2 N: median 1.2 mm. Creasing (surface strain 0.4 %, ASSUMED limit):
+median 5.4 N, weakest tenth 3.1 N; 3.7 N when pressed < 15 mm from a wall, 7.6 N when > 25 mm away. `crush_f` (4-10 N) is still the guess and too kind to weak boxes.
+`box_video.py` -> `box_pick.mp4`. The drawn cup ends 11.5 mm above the simulated lip: one of the two lengths is wrong, measure flange to lip.
+
+`box_eval.py 256 961 <variant>`, empty box as target in 139 worlds, one seed (the wrist picture check and retries on):
+
+| variant | placed | crushed (guessed limit) | no contact felt / never sealed | median force | would crease (box_sweep limits) |
+|---|---|---|---|---|---|
+| as is (20 mm/s) | 89.9 % | 2.2 % | never sealed 4.3 % | 3.9 N | 22 % |
+| back up 3 mm on contact (`ease`) | 86.3 % | 5.8 % | 4.3 % | 3.9 N | 25 % |
+| back up 5 mm | 84.2 % | 5.8 % | 4.3 % | 4.0 N | 27 % |
+| creep 15 mm/s | 76.3 % | 6.5 % | 12.2 % | 3.5 N | 23 % |
+| creep 10 mm/s | 70.5 % | 7.2 % | 15.8 % | 3.7 N | 25 % |
+
+None helps; defaults unchanged (`ease=0`, `v=0.02`). The arm sinks ~5.5 mm before a stop takes effect, and at lower speed the contact is not felt (the test
+looks for a CHANGE of torque against its own recent baseline).
+
+**2 mm board (user, 2026-12-24).** `box_sweep_2mm.py 48`: corrugated board as a sandwich (two 0.15-0.25 mm liners, ASSUMED; no flute crushing, no core shear).
+Creasing from 10.6 N (weakest of 48), median 18 N among the 41 that got there; dent 0.1 mm at 2 N, 0.24 mm at 5 N. A normal press (2.6-6 N) is harmless; only the
+plunger on its end stop (55 N assumed) is not. `crush_f` is now 10-28 N (was 4-10 N, guessed); crush numbers above this line use the old limit. A softer spring is not needed.
+
+**Flange to cup lip, not measured:** drawing 111.5 mm; camera touch test ~116 mm (135 - 19, contains camera error); torque floor test 135 mm (assumes table at z = 0);
+simulation 123 mm. Estimate 115 mm; drawing and camera test agree, the floor test does not. All are within the +-20 mm height error the contact stop was tested with.
+
+Re-scored with the 2 mm limit, `box_eval.py 256 961,962 base`: 274 empty boxes, 94.5 % placed, 0 crushed, 3.3 % never sealed, 8.6 s.
+
+**Recovery fix (2026-12-24).** The "stuck" test asked for > 2 mm of descent in EVERY decision, exactly the creep speed: false stops 7-20 mm above the box in 27 of 274
+picks. Now: < 2 mm in 12 decisions. Also: back off when parked for 1 s while carrying, J6 turn 8 deg/s (12). Boxes 94.5 -> 96.0 / 96.7 % (two runs of the same code), never
+sealed 9 -> 0; mixed 1024 scenes 98.1 -> 98.3 % (8 repaired, 6 broken: no significant change). The creep-speed rows in the table above were measured WITH that bug; repeated: 20 mm/s 92.8 %, 15 mm/s 91.4 %,
+10 mm/s 84.2 % (139 boxes). Tried and undone: J6 turn from 100 mm (60) + scripted lift 0.6 s after contact: mixed 98.3 -> 94.2 % (3 repaired, 45 broken), mostly time-outs after the seal.
+
+## 14. Varied scenes (`diverse_env.py`, user 2026-12-24)
+
+`CLUTTER_DIVERSE=1` (stack_failures.py, wrist_servo.py, hold_check.py) or `import diverse_env` first. 1-12 objects, 16 types, boxes on any side, stacks, procedural textures on
+objects / table / bin, 8 lights, spot, exposure, noise. The plain ClutterEnv is unchanged. Preview `diverse_scenes.png`. Not varied: leaning objects, gloss, transparency.
+Things lower than 20 mm are clutter only, never the target (user: not picked in reality).
+
+**Contact fault found here:** with SolverMuJoCo's default of one contact point per pair, cylinders sank into the table (pucks 10 mm, lying bottles 6, lying cylinders 3,
+cans 2). `clutter_env.py` now sets `enable_multiccd=True`: < 0.1 mm, not slower. Every cylinder number and all training data before this section contain the fault.
+
+**Retrained networks** `wrist_servo_div.pt`, `hold_check_div.pt` (trained on varied scenes, still with the sinking cylinders) are the DEFAULT now; the old ones: `WRIST_NET=wrist_servo.pt HOLD_NET=hold_check.pt`.
+Placed, same scenes for both, simulation only:
+
+| scenes | contact | old nets | new nets | repaired / broken |
+|---|---|---|---|---|
+| varied, 512 (seeds 971, 972) | one point | 76.0 % | 86.7 % | 68 / 13 |
+| varied, 512 | fixed | 82.2 % | **93.9 %** | 72 / 12 |
+| original, 1024 (951-954) | one point | 98.3 % | 98.3 % | 6 / 6 |
+| original, 1024 | fixed | 98.8 % | **98.8 %** | 5 / 5 |
+
+Fixed contact, varied, old -> new: dark tables 62 -> 92 %, light 88 -> 94 %, stacked target 81 -> 92 %, sideways error of the worst tenth 37 -> 7 mm, empty cup called "held" 31 -> 7 %.
+Files `stack_failures_recover_{div,plain}_{old,new}_mc.npz`. Open: books and tiles, mainly on their narrow edge or stacked (9 of 20 placed; flat books 9 of 11), 1 of 1024 original picks above the 44 deg/s limit (45.4; old nets: 1, 44.4).
+
+**Bottles and edges (user 2026-12-24).** Books / tiles on their narrow edge are clutter only. Bottles now have a neck + cap (cap 25-38 mm, 118-160 mm tall, ASSUMED); standing, the cup seals on
+the cap only. Networks NOT retrained for it: standing 110 of 152 (72 %), lying 51 of 57 (89 %), other targets 94.7 % (303) (`ONLY=bottle`, seeds 981, 982, `stack_failures_recover_bottle.npz`; one pick
+at 47.3 deg/s). Of the 42 standing failures 12 never sealed and 30 sealed first (17 dropped). Real reference = YCB 006 mustard bottle: 96 x 58 x 191 mm, 603 g nominal, cap top ~19 mm wide: ~2 mm sideways room
+for the 15 mm lip, not reliable; lying on the broad side it seals over +-16 x 120 mm. F_MAX = 20 N is above the physical limit of a 15 mm lip (~18 N at full vacuum): lower it before heavy objects.

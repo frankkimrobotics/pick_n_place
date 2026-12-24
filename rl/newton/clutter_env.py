@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE))
 import batch_env as B  # noqa: E402
 from batch_env import (ACT, BIN_HALF, BIN_XY, CFG_DR, DQ_MAX, DT_CMD, DT_DEC, DT_PHYS, ENC_BIAS, EP_LEN, HOST_PROC, NJ,  # noqa: E402
                        SEAL_TILT_COS, SEAL_VEL, SUB, TABLE_X, TABLE_Y, TICKS, Z_CARRY, Z_RELEASE, Kin, make_cfg, quat_mul, quat_rot)
-from clutter_scene import BOX, CAP, CYL, MAX_DEV, PARK, PLUNGER, RIM_H, RIM_IN, RIM_R, SLOTS, SPH, TIP_R, K, clutter_xml, nominal_size  # noqa: E402
+from clutter_scene import BOX, CAP, CYL, MAX_DEV, NECK_HL, NECK_R, PARK, PLUNGER, RIM_H, RIM_IN, RIM_R, SLOTS, SPH, TIP_R, K, clutter_xml, nominal_size  # noqa: E402
 from mycobot_common import ZED_FOVY, make_colliders_visible  # noqa: E402
 
 NQ_ARM = NJ + 1  # 6 joints + plunger
@@ -57,7 +57,7 @@ DR_TABLE = {k: v for k, v in B.DR_TABLE.items() if not k.startswith("obj_h")}
 DR_TABLE.update({
     "plunger_k_mult":   (1.0, 0.8, 1.2, "ASSUMED", "both"),       # spring rate of the cup plunger
     "plunger_pre_mult": (1.0, 0.7, 1.3, "ASSUMED", "both"),       # preload
-    "crush_f":          (7.0, 4.0, 10.0, "ASSUMED", "both"),       # N the empty box's top face takes before caving in
+    "crush_f":          (18.0, 10.0, 28.0, "CALC", "both"),      # N the empty box's top face takes before creasing: 2 mm corrugated (user), box_sweep_2mm.py. Was a guess, 4-10
     "seat_mult":        (1.0, 0.7, 1.5, "ASSUMED", "both"),       # lip seating compression (1 mm nominal)
     "roll_fric":        (0.001, 0.0002, 0.002, "ASSUMED", "both"),  # m, rolling resistance of ball / cylinder / capsule: low = a push rolls it away
     "perc_noise":       (0.0, 0.0, 0.002, "ASSUMED", "both"),     # m, per-frame sigma on every object position
@@ -77,6 +77,10 @@ def quat_to_mat(q):
 
 
 class ClutterEnv:
+    only_box = False
+    diverse = False  # diverse_env.py
+    n_present = N_PRESENT
+
     def __init__(self, nworld=256, device="cuda:0", seed=0, dr=True, cameras=None, njmax=400, nconmax=128):
         self.n, self.dev, self.dr = nworld, torch.device(device), dr
         self.g = torch.Generator(device=self.dev).manual_seed(seed)
@@ -107,7 +111,9 @@ class ClutterEnv:
         b = newton.ModelBuilder()
         b.replicate(one, nworld, spacing=(0.0, 0.0, 0.0))
         self.model = b.finalize(device=device)
-        self.solver = newton.solvers.SolverMuJoCo(self.model, njmax=njmax, nconmax=nconmax)
+        # several contact points per pair. With the default (one), cylinders sank into the table: pucks 10 mm, lying bottles 6, lying
+        # cylinders 3, cans 2 (found 2026-12-24; every result before that has it). Boxes, balls and capsules were never affected
+        self.solver = newton.solvers.SolverMuJoCo(self.model, njmax=njmax, nconmax=nconmax, enable_multiccd=True)
         self.state, self.control = self.model.state(), self.model.control()
         newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, self.state)
         self.jq = wp.to_torch(self.state.joint_q).view(n, -1)  # (N, 7 + 7K): arm 6, plunger, objects (pos, quat xyzw)
@@ -139,6 +145,9 @@ class ClutterEnv:
         self.gt = T([s["geom"] for s in SLOTS], torch.long)[None]
         self.is_box, self.is_cyl, self.is_sph, self.is_cap = (self.gt == t for t in (BOX, CYL, SPH, CAP))
         self.has_rim = T([bool(s.get("rim")) for s in SLOTS], torch.bool)[None]
+        self.flat = T([bool(s.get("flat")) for s in SLOTS], torch.bool)[None]  # never on its edge
+        self.neck_i = [i for i, s in enumerate(SLOTS) if s.get("neck")]  # bottles: a neck with a cap on top of the cylinder
+        self.s_neck = T([snames.index("g_" + SLOTS[i]["name"] + "_neck") for i in self.neck_i], torch.long)
         self.can_crush = T(["crush" in s for s in SLOTS], torch.bool)[None]
         self.CR = [i for i, s in enumerate(SLOTS) if "crush" in s][0]
         self.cardboard = T([i for i, s in enumerate(SLOTS) if s.get("cardboard")], torch.long)
@@ -153,6 +162,7 @@ class ClutterEnv:
         zb = lambda *s: torch.zeros(*s, dtype=torch.bool, device=dev)
         self.p = {k: torch.full((n,), float(v[0]), device=dev) for k, v in DR_TABLE.items()}
         self.size = self.sz_nom.repeat(n, 1, 1).clone()  # (N,K,3)
+        self.neck = z(n, K, 2)  # radius of the cap, height of neck + cap; 0 = none
         self.mass, self.I_mean = z(n, K), torch.full((n, K), 1e-5, device=dev)
         self.present, self.crushed, self.lying = zb(n, K), zb(n, K), zb(n, K)
         self.target = torch.zeros(n, dtype=torch.long, device=dev)
@@ -236,7 +246,7 @@ class ClutterEnv:
         ax = R[..., :, 2]
         up = ax[..., 2:3]
         n_end = ax * torch.sign(up + 1e-9)
-        pt_end = p + n_end * s[..., 1:2]
+        pt_end = p + n_end * (s[..., 1:2] + self.neck[..., 1:2])
         perp = self._ez - ax * up
         perp = perp / perp.norm(dim=-1, keepdim=True).clamp(min=1e-6)
         pt_side = p + perp * s[..., 0:1]
@@ -274,11 +284,13 @@ class ClutterEnv:
         sgz = -torch.sign(al[..., 2])
         end = self.is_cyl & (al[..., 2].abs() > 0.7071)
         d_xy = pl[..., :2].norm(dim=-1)
-        r_in = torch.where(self.has_rim & (sgz > 0), r * RIM_IN, r)
-        gap_e = sgz * pl[..., 2] - hl
+        cap = (self.neck[..., 1] > 0) & (sgz > 0)  # bottle: only the top of the cap
+        r_in = torch.where(self.has_rim & (sgz > 0), r * RIM_IN, torch.where(cap, self.neck[..., 0], r))
+        h_e = hl + torch.where(cap, self.neck[..., 1], torch.zeros_like(hl))
+        gap_e = sgz * pl[..., 2] - h_e
         marg_e = r_in - d_xy - RIM_R
         n_e = torch.stack([torch.zeros_like(sgz), torch.zeros_like(sgz), sgz], -1)
-        a_e = torch.cat([pl[..., :2], (sgz * hl)[..., None]], -1)
+        a_e = torch.cat([pl[..., :2], (sgz * h_e)[..., None]], -1)
         # ---- curved surface: sphere, capsule, cylinder side
         c = torch.where(self.is_sph, torch.zeros_like(hl), torch.where(self.is_cap, pl[..., 2].clamp(-1, 1).clamp(-hl, hl), pl[..., 2]))
         v = pl - torch.stack([torch.zeros_like(c), torch.zeros_like(c), c], -1)
@@ -325,7 +337,9 @@ class ClutterEnv:
         self.o_p, self.o_top, self.o_n, self.o_size = g(self.obj_p), g(self.tops), g(self.top_n), g(self.size)
         self.o_v = self.bqd[self.ar, self.b_obj[i]]
         d = self.obj_p[..., :2] - self.bin_xy[:, None]
-        self.in_bin_all = (d.abs().max(-1).values < BIN_HALF - 0.03) & (self.obj_p[..., 2] < 0.10)
+        # between the walls and well below their top (0.30 m). Until 2026-12-24 this asked for 30 mm to the wall: balls and capsules
+        # that rolled against it counted as dropped (35 of 38 'drops')
+        self.in_bin_all = (d.abs().max(-1).values < BIN_HALF) & (self.obj_p[..., 2] < 0.10)
         self.in_bin = g(self.in_bin_all)
 
     # ------------------------------------------------------------------------------------------------ reset + DR
@@ -338,10 +352,10 @@ class ClutterEnv:
         self._sample_dr(mask, k)
         size = self.size[mask]  # (k,K,3)
         # ---- which objects are on the table
-        npres = torch.randint(N_PRESENT[0], N_PRESENT[1] + 1, (k,), device=dev, generator=self.g)
+        npres = torch.randint(self.n_present[0], self.n_present[1] + 1, (k,), device=dev, generator=self.g)
         rank = self._rand(k, K).argsort(1).argsort(1)
         present = rank < npres[:, None]
-        lying = self.is_cap.expand(k, K) | (self.is_cyl & ~self.has_rim & (self._rand(k, K) < 0.3))
+        lying = self.is_cap.expand(k, K) | (self.is_cyl & ~self.has_rim & ~self.flat & (self._rand(k, K) < 0.3))
         r, hl = size[..., 0], size[..., 1]
         box_r = size[..., :2].norm(dim=-1)
         brad = torch.where(self.is_box, box_r, torch.where(lying, hl + r, r))  # footprint radius
@@ -365,11 +379,14 @@ class ClutterEnv:
                 best = torch.zeros(k, dtype=torch.long, device=dev)
             xy[:, i] = cand[torch.arange(k, device=dev), best]
             placed.append(i)
+        base = torch.zeros(k, K, device=dev)
+        if self.diverse:
+            present, base = self._arrange(mask, k, size, present, lying, xy, brad, zc, order)
         yaw = (self._rand(k, K) - 0.5) * 2 * np.pi
         qz = torch.stack([torch.zeros_like(yaw), torch.zeros_like(yaw), torch.sin(yaw / 2), torch.cos(yaw / 2)], -1)
         qy90 = torch.tensor([0.0, 0.7071068, 0.0, 0.7071068], device=dev).expand(k, K, 4)
         quat = torch.where(lying[..., None], quat_mul(qz, qy90), qz)
-        pos = torch.cat([xy, zc[..., None] + 0.001], -1)
+        pos = torch.cat([xy, (zc + base)[..., None] + 0.001 + 0.001 * (base[..., None] > 0)], -1)
         park = torch.zeros(k, K, 3, device=dev)
         park[..., 0] = PARK[0] + 0.25 * torch.arange(K, device=dev)
         park[..., 1] = PARK[1]
@@ -402,6 +419,7 @@ class ClutterEnv:
         none = ~pk.any(1)
         d = (xy - tcp0[:, None, :2]).norm(dim=-1)
         d = torch.where(pk, d, torch.full_like(d, 9.0))
+        if self.only_box: d[:, self.CR] = torch.where(pk[:, self.CR], d[:, self.CR] - 5.0, d[:, self.CR])  # tests: the empty box whenever it is on the table
         self.target[mask] = d.argmin(1)
         self.held[mask] = self.target[mask]
         self.no_target = getattr(self, "no_target", torch.zeros(self.n, dtype=torch.bool, device=dev))
@@ -420,6 +438,7 @@ class ClutterEnv:
             self.p["prop_age"][mask] = (self._rand(k) < 0.5).float()
             self.enc_bias[mask] = (self._rand(k, NJ) * 2 - 1) * ENC_BIAS
             size = self.sz_lo + self._rand(k, K, 3) * (self.sz_hi - self.sz_lo)
+            if self.diverse: size = self._sizes(size, k)
             mass = (self.mass_lo + self._rand(k, K) * (self.mass_hi - self.mass_lo)) * p["obj_mass_mult"][mask, None]
         else:
             self.enc_bias[mask] = 0.0
@@ -474,6 +493,11 @@ class ClutterEnv:
         sc = self.m_scale[mask]
         sc[:, self.s_obj] = size
         sc[:, self.s_rim] = torch.stack([r, r, hl], -1)[:, [i for i, s in enumerate(SLOTS) if s.get("rim")][0]]
+        if self.neck_i:
+            nr, nh = self._u(*NECK_R, k, len(self.neck_i)), self._u(*NECK_HL, k, len(self.neck_i))
+            nk = self.neck[mask]; nk[:, self.neck_i] = torch.stack([nr, 2 * nh], -1); self.neck[mask] = nk
+            sc[:, self.s_neck] = torch.stack([nr, nh, torch.zeros_like(nr)], -1)
+            xf = self.m_xf[mask]; xf[:, self.s_neck, 2] = hl[:, self.neck_i] + nh; self.m_xf[mask] = xf
         self.m_scale[mask] = sc
         mu = self.m_mu[mask]
         mu[:, self.s_obj] = self.mu0 * p["obj_fric_mult"][mask, None]
@@ -488,6 +512,7 @@ class ClutterEnv:
             col[:, self.s_bin] = self.color0[self.s_bin] * self._u(0.75, 1.2, k, 1, 1)  # bin stays cardboard: shade only
             ci = self.s_obj[self.cardboard]  # boxes stay brown cardboard: hue from the scene, shade free
             col[:, ci] = self.color0[ci] * self._u(0.75, 1.2, k, len(ci), 1)
+            if self.diverse: col = self._paint(mask, k, col)
             self.m_color[mask] = col.clamp(0, 1)
         else:
             self.m_color[mask] = self.color0

@@ -46,6 +46,19 @@ SLOTS = [
     dict(name="capsule", geom=CAP, lo=(0.015, 0.020), hi=(0.024, 0.040), mass=(0.03, 0.12), rgba="0.60 0.30 0.70 1"),
     dict(name="block", geom=BOX, lo=(0.012, 0.012, 0.012), hi=(0.022, 0.022, 0.022), mass=(0.02, 0.08), rgba="0.20 0.70 0.75 1"),
 ]
+import os
+if os.environ.get("CLUTTER_DIVERSE") == "1":  # diverse_env.py: 8 more object types
+    SLOTS += [
+        dict(name="book", geom=BOX, lo=(0.035, 0.050, 0.008), hi=(0.055, 0.075, 0.014), mass=(0.08, 0.35), rgba="0.30 0.45 0.60 1"),
+        dict(name="tile", geom=BOX, lo=(0.018, 0.018, 0.006), hi=(0.035, 0.035, 0.010), mass=(0.02, 0.10), rgba="0.60 0.30 0.30 1"),
+        dict(name="carton", geom=BOX, lo=(0.030, 0.035, 0.020), hi=(0.045, 0.055, 0.035), mass=(0.05, 0.30), rgba="0.68 0.53 0.36 1", cardboard=True),
+        dict(name="tall_box", geom=BOX, lo=(0.018, 0.018, 0.035), hi=(0.030, 0.030, 0.055), mass=(0.03, 0.20), rgba="0.80 0.80 0.80 1"),
+        dict(name="puck", flat=True, geom=CYL, lo=(0.018, 0.007), hi=(0.040, 0.014), mass=(0.02, 0.15), rgba="0.25 0.65 0.35 1"),
+        dict(name="bottle", neck=True, geom=CYL, lo=(0.024, 0.045), hi=(0.035, 0.060), mass=(0.05, 0.30), rgba="0.30 0.60 0.80 1"),
+        dict(name="ball_small", geom=SPH, lo=(0.012,), hi=(0.024,), mass=(0.01, 0.06), rgba="0.85 0.40 0.20 1"),
+        dict(name="pill", geom=CAP, lo=(0.012, 0.015), hi=(0.020, 0.045), mass=(0.02, 0.10), rgba="0.90 0.60 0.70 1"),
+    ]
+NECK_R, NECK_HL = (0.0125, 0.019), (0.012, 0.022)  # m, bottle cap radius and half length of neck + cap. ASSUMED: common caps are 28 and 38 mm wide
 K = len(SLOTS)
 # can rim: a raised ring on the lid. The mesh is unit-sized and rides the cylinder's per-world scale (r, r, half length):
 RIM_IN = 0.80   # inner radius / can radius
@@ -127,6 +140,8 @@ def clutter_xml(cfg):
         if s.get("rim"):
             extra = (f'<geom name="g_{s["name"]}_rim" type="mesh" mesh="can_rim" rgba="0.82 0.82 0.85 1" contype="0" conaffinity="0" '
                      f'mass="0"/>')
+        if s.get("neck"):  # neck + cap in one, sized per world in clutter_env
+            extra = f'<geom name="g_{s["name"]}_neck" type="cylinder" size="0.015 0.016" pos="0 0 {sz[1] + 0.016}" rgba="0.9 0.9 0.9 1" mass="0"{roll}/>'
         bodies.append(
             f'<body name="{s["name"]}" pos="{PARK[0] + 0.25 * i} {PARK[1]} 0.1"><freejoint name="{s["name"]}_free"/>'
             f'<geom name="g_{s["name"]}" type="{gt}" size="{" ".join(f"{v:.4f}" for v in sz)}" rgba="{s["rgba"]}" mass="{m:.4f}"{roll}/>'

@@ -13,6 +13,8 @@ is relative to the cup, a filter fuses the measurements in the robot frame, and 
 import argparse, json, math, time
 from pathlib import Path
 import torch, torch.nn as nn, torch.nn.functional as F
+import os
+if os.environ.get("CLUTTER_DIVERSE") == "1": import diverse_env  # noqa: E402  varied scenes, adds object slots; must come first
 from clutter_env import CAM_WRIST, NJ, ClutterEnv, quat_to_mat
 from contact_stop import ContactStop
 from distill_clutter_student import LowNet, Senses
@@ -84,8 +86,9 @@ class WristServo:
         p, _, fk = env.kin.tcp(env.jq[:, :NJ])
         R = fk[0][:, 8]
         c = (R.transpose(1, 2) @ (X[:, :3] - p)[..., None])[..., 0]
-        assert float((c - c[0]).norm(dim=1).max()) < 2e-3, float((c - c[0]).norm(dim=1).max())
-        self.cam_p, self.cam_R = c[0].clone(), (R.transpose(1, 2) @ quat_to_mat(X[:, 3:]))[0].clone()
+        dev = (c - c.median(0).values).norm(dim=1); j = int(dev.argmin())  # a world whose episode ended in that very step has stale poses
+        assert float((dev < 2e-3).float().mean()) > 0.95, dev.max()
+        self.cam_p, self.cam_R = c[j].clone(), (R.transpose(1, 2) @ quat_to_mat(X[:, 3:]))[j].clone()
         self.focal = 120 / math.tan(math.radians(29.0))
         self.log = None
         self.skip = torch.zeros(n, dtype=torch.bool, device=d)  # tests: worlds that need no more images
@@ -110,8 +113,14 @@ class WristServo:
             self.P[first] = 0.02**2
             self.ok &= ~first
             cs.state[first] = 0
+        seek = (cs.state < 2) | (cs.state == 4)  # 4: recover.py is going back for another try
+        again = getattr(cs, "restart", None)
+        if again is not None and bool(again.any()):
+            self.cue0 = torch.where(again[:, None], sn.cue, self.cue0)
+            self.P[again] = 0.02**2
+            self.ok &= ~again
         # ---- measurement from the previous image
-        use = (self.ok | ((self.mode == "teach") & (e.t > 1))) & (cs.state < 2) & ~e.ever
+        use = (self.ok | ((self.mode == "teach") & (e.t > 1))) & seek & (~e.ever | (cs.state == 4))
         if self.mode != "off" and bool(use.any()):
             i = torch.where(use)[0]
             if self.mode == "teach":  # stands in for a servo that works in most worlds
@@ -130,7 +139,7 @@ class WristServo:
             sn.cue[i] = sn.cue[i] + K * (m - sn.cue[i])
             self.P[i] = (P * (1 - K)).clamp(min=FLOOR**2)
         # ---- take the next image
-        look = (cs.state < 2) & ~e.ever & ~first & self.camera & ~self.skip  # first: the rendered pose is still that of the last episode
+        look = seek & (~e.ever | (cs.state == 4)) & ~first & self.camera & ~self.skip  # first: the rendered pose is still that of the last episode
         if self.mode != "off" and bool(look.any()):
             full = e.render("wrist")
             self.img = F.avg_pool2d(full.permute(0, 3, 1, 2).float(), 2).round().to(torch.uint8).permute(0, 2, 3, 1).contiguous()
@@ -145,11 +154,11 @@ def cue_error(env, r_max, z_max):
     return f
 
 
-def make(env, net=None, mode="net"):
+def make(env, net=None, mode="net", stop=ContactStop, **kw):
     sn = Senses(env)
     pi = LowNet(sn.low().shape[1]).to(env.dev)
     pi.load_state_dict(torch.load(HERE / "s5c_student_low.pt")); pi.eval()
-    cs = ContactStop(env, sn, lambda o: pi(o).clamp(-1, 1))
+    cs = stop(env, sn, lambda o: pi(o).clamp(-1, 1), **kw)
     ws = WristServo(env, sn, cs, net, mode)
     def act(_=None):
         ws()
@@ -212,16 +221,18 @@ def test(net, D):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", action="store_true"); ap.add_argument("--frames", type=int, default=80000); ap.add_argument("--steps", type=int, default=7000)
-    ap.add_argument("--frames2", type=int, default=30000); ap.add_argument("--steps2", type=int, default=3500); ap.add_argument("--out", default="wrist_servo.pt")
+    ap.add_argument("--frames2", type=int, default=30000); ap.add_argument("--steps2", type=int, default=3500); ap.add_argument("--out", default="wrist_servo.pt"); ap.add_argument("--init", default="")
     a = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(0.5)
     torch.manual_seed(0)
     torch.backends.cudnn.benchmark = True
     t0 = time.time(); say = lambda s: print(f"[{time.time() - t0:.0f} s] {s}", flush=True)
+    if os.environ.get("CLUTTER_DIVERSE") == "1": ClutterEnv = diverse_env.DiverseEnv
     env = ClutterEnv(256, seed=31, cameras=dict(wrist=CAM_WRIST))
     held = collect(env, min(6000, a.frames)); say("held-out frames")
     D = collect(env, a.frames); say(f"round 1: {len(D[0])} frames, {torch.cuda.max_memory_allocated() / 2**30:.0f} GB")
     net = ServoNet().to(env.dev).to(memory_format=torch.channels_last)
+    if a.init: net.load_state_dict(torch.load(HERE / a.init)); test(net, held); say("start weights on the held-out frames, above")
     train(net, D, a.steps, 1e-3); test(net, held); torch.save(net.state_dict(), HERE / a.out); say("round 1 trained")
     if a.frames2:
         D2 = collect(env, a.frames2, net); say("round 2 frames (network in the loop)"); test(net, D2)
