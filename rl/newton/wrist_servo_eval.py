@@ -11,7 +11,7 @@ torch.backends.cudnn.benchmark = True
 N, seeds, modes = int(sys.argv[1]), [int(s) for s in sys.argv[2].split(",")], sys.argv[3].split(",")
 env = ClutterEnv(N, seed=seeds[0], cameras=dict(wrist=CAM_WRIST)); dev = env.dev
 net = W.ServoNet().to(dev).to(memory_format=torch.channels_last)
-net.load_state_dict(torch.load(W.HERE / "wrist_servo_div.pt")); net.eval()
+net.load_state_dict(torch.load(W.HERE / "wrist_servo_v3.pt")); net.eval()
 LEV = torch.tensor([0.0, 0.010, 0.020, 0.030], device=dev)
 lv = torch.arange(N, device=dev) % 4
 pool = {}

@@ -46,6 +46,7 @@ class DiverseEnv(ClutterEnv):
     diverse = True
     n_present = (1, 12)
     only_slot = None  # tests: this object is the target whenever it can be
+    bottle_share = float(os.environ.get('BOTTLE_SHARE', 0))  # training only: in this share of the worlds the bottle is the target whenever it can be
 
     def __init__(self, nworld=256, **kw):
         kw.setdefault("njmax", 900); kw.setdefault("nconmax", 320); dev = torch.device(kw.get("device", "cuda:0")); n = nworld
@@ -82,8 +83,10 @@ class DiverseEnv(ClutterEnv):
 
     def pickable(self):
         p = super().pickable() & ~self.covered & ~self.thin(self.size, self.lying)
-        if self.only_slot is None: return p
-        q = torch.zeros_like(p); q[:, self.only_slot] = p[:, self.only_slot]; return torch.where(q.any(1, keepdim=True), q, p)
+        if self.only_slot is None and not self.bottle_share: return p
+        q = torch.zeros_like(p); i = self.neck_i[0] if self.only_slot is None else self.only_slot; q[:, i] = p[:, i]
+        if self.only_slot is None: q[int(self.bottle_share * self.n):] = False
+        return torch.where(q.any(1, keepdim=True), q, p)
 
     def _paint(self, mask, k, col):
         """colours + everything render() needs"""

@@ -16,7 +16,7 @@ N, seeds, modes = int(sys.argv[1]), [int(s) for s in sys.argv[2].split(",")], sy
 DIV = os.environ.get("CLUTTER_DIVERSE") == "1"; TAG = os.environ.get("TAG", "")
 env = (diverse_env.DiverseEnv if DIV else ClutterEnv)(N, seed=seeds[0], cameras=dict(wrist=CAM_WRIST)); dev = env.dev
 if os.environ.get("ONLY"): env.only_slot = TYPE_NAMES.index(os.environ["ONLY"])  # e.g. ONLY=bottle
-net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / os.environ.get("WRIST_NET", "wrist_servo_div.pt"))); net.eval()
+net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / os.environ.get("WRIST_NET", "wrist_servo_v3.pt"))); net.eval()
 
 
 def report(R):
@@ -48,7 +48,7 @@ with torch.no_grad():
         for seed in seeds:
             t0 = time.time(); env.g.manual_seed(seed); torch.manual_seed(seed); env.reset_stats()
             if mode == "recover":
-                hn = HoldNet().to(dev).to(memory_format=torch.channels_last); hn.load_state_dict(torch.load(W.HERE / os.environ.get("HOLD_NET", "hold_check_div.pt"))); hn.eval(); held = Held(env, hn)
+                hn = HoldNet().to(dev).to(memory_format=torch.channels_last); hn.load_state_dict(torch.load(W.HERE / os.environ.get("HOLD_NET", "hold_check_v3.pt"))); hn.eval(); held = Held(env, hn)
                 sn, cs, ws, act = W.make(env, net, "net", Recover, held_fn=held)
             else: sn, cs, ws, act = W.make(env, net, "net" if mode == "servo" else "off")
             sn.cue_err_fn = (lambda e_=W.cue_error(env, .030, .020)(): e_)

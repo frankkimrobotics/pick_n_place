@@ -10,15 +10,15 @@ Suction-cup pick & place, wrist RGB only. Three networks plus controller code; a
 | Part | File |
 |---|---|
 | policy (student s5c, no image input) | `s5c_student_low.pt` |
-| wrist camera steering, 10 Hz | `wrist_servo_div.pt`, `wrist_servo.py` |
-| "is the object on the cup?" check | `hold_check_div.pt`, `hold_check.py` |
+| wrist camera steering, 10 Hz | `wrist_servo_v3.pt`, `wrist_servo.py` |
+| "is the object on the cup?" check | `hold_check_v3.pt`, `hold_check.py` |
 | contact stop from joint torques, recovery | `contact_stop.py`, `recover.py` |
 
 | Test (first episodes, everything randomised, up to 30 mm sideways / 20 mm height error) | Placed |
 |---|---|
-| original scenes, 1024 | 98.8 % |
-| varied scenes, 512, bottles still plain cylinders, books / tiles on edge still targets | 93.9 % |
-| standing bottles with a neck and cap, 152 (not trained for) | 72 % |
+| original scenes, 1024 | 99.0 % |
+| varied scenes, 512 (standing bottles have a neck and cap; books / tiles on edge are not targets) | 96.9 % |
+| standing bottles with a neck and cap, 152 | 78 % |
 
     CLUTTER_DIVERSE=1 $PY stack_failures.py 256 971,972 recover   # varied scenes
     $PY stack_failures.py 256 951,952,953,954 recover             # original scenes
@@ -703,7 +703,7 @@ Things lower than 20 mm are clutter only, never the target (user: not picked in 
 **Contact fault found here:** with SolverMuJoCo's default of one contact point per pair, cylinders sank into the table (pucks 10 mm, lying bottles 6, lying cylinders 3,
 cans 2). `clutter_env.py` now sets `enable_multiccd=True`: < 0.1 mm, not slower. Every cylinder number and all training data before this section contain the fault.
 
-**Retrained networks** `wrist_servo_div.pt`, `hold_check_div.pt` (trained on varied scenes, still with the sinking cylinders) are the DEFAULT now; the old ones: `WRIST_NET=wrist_servo.pt HOLD_NET=hold_check.pt`.
+**Retrained networks** `wrist_servo_div.pt`, `hold_check_div.pt` (trained on varied scenes, still with the sinking cylinders) were the default until the v3 networks (end of this file); the older ones: `WRIST_NET=wrist_servo.pt HOLD_NET=hold_check.pt`.
 Placed, same scenes for both, simulation only:
 
 | scenes | contact | old nets | new nets | repaired / broken |
@@ -720,3 +720,16 @@ Files `stack_failures_recover_{div,plain}_{old,new}_mc.npz`. Open: books and til
 the cap only. Networks NOT retrained for it: standing 110 of 152 (72 %), lying 51 of 57 (89 %), other targets 94.7 % (303) (`ONLY=bottle`, seeds 981, 982, `stack_failures_recover_bottle.npz`; one pick
 at 47.3 deg/s). Of the 42 standing failures 12 never sealed and 30 sealed first (17 dropped). Real reference = YCB 006 mustard bottle: 96 x 58 x 191 mm, 603 g nominal, cap top ~19 mm wide: ~2 mm sideways room
 for the 15 mm lip, not reliable; lying on the broad side it seals over +-16 x 120 mm. F_MAX = 20 N is above the physical limit of a 15 mm lip (~18 N at full vacuum): lower it before heavy objects.
+
+### v3 networks (2026-12-24)
+
+`wrist_servo_v3.pt` and `hold_check_v3.pt` were retrained on the corrected scenes (cylinders no longer sink, bottles with a neck and cap, a bottle as target in extra worlds: `BOTTLE_SHARE`). They are the DEFAULT now; the previous pair: `WRIST_NET=wrist_servo_div.pt HOLD_NET=hold_check_div.pt`. Same scenes for both pairs, simulation only:
+
+| Test | previous | v3 | repaired / broken |
+|---|---|---|---|
+| bottles as targets where possible, 512 | 87.5 % | **90.2 %** | 24 / 10 |
+| of these, standing bottles, 152 | 72 % | **78 %** | |
+| varied, 512 | 93.6 % | **96.9 %** | 25 / 8 |
+| original, 1024 | 98.8 % | **99.0 %** | 6 / 4 (no real difference) |
+
+Crushed objects: 1 -> 3 on the varied scenes, unchanged on the other two (1 and 4). Above 44 deg/s: 1 pick each on bottles and original, none on varied.
