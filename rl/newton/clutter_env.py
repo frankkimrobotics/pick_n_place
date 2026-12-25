@@ -8,6 +8,7 @@ Twin drive, safety filter, timing and the drive / latency DR are the ones of bat
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -36,6 +37,7 @@ BOTTOM_F = 50.0  # N added once the plunger is on its end stop (realsim README: 
 N_PRESENT = (3, 6)  # objects on the table per world
 CAM_WRIST, CAM_ZED = (640, 480), (640, 360)  # wrist: user; ZED: provisional (half of HD720)
 LIGHT_GROUPS = 4
+SUC_IMPLICIT = os.environ.get("SUC_IMPLICIT", "1") == "1"  # 0 = the explicit suction spring used up to 2026-12-24 (unstable for light tall objects)
 # ---- speed envelope. Command side = what the repo validated cuRoboV2-Fast against (validate_plans.py: 36 deg/s,
 # 600 deg/s^2); measured side = docs/report-hardware-limits.md ("safe peak speed, all joints <= 44 deg/s").
 # Measured on this twin drive (ramp test, J2): with the 40-65 ms dead-time and K0 = 10 the joint surges past the command
@@ -598,8 +600,21 @@ class ClutterEnv:
         kw = torch.minimum(torch.full_like(I_o, SUC_KW), I_o * SUC_W**2)
         cw = 2.0 * torch.sqrt(kw * I_o)
         F = ks[:, None] * gap + cs[:, None] * (v_lip - v_anc)
+        if SUC_IMPLICIT:  # the cup sits off the centre of mass: sideways it feels up to 5x less than the object's mass, and the gains
+            # above (sized for the mass alone) then blow up at 2 ms: light standing bottles were flung off the cup. Implicit step instead
+            R = quat_to_mat(oq)
+            Ii = R @ self.m_iinertia[self.ar, bi] @ R.transpose(1, 2)
+            r_ = anchor - op
+            X = torch.zeros(self.n, 3, 3, device=self.dev)
+            X[:, 0, 1], X[:, 0, 2], X[:, 1, 0], X[:, 1, 2], X[:, 2, 0], X[:, 2, 1] = -r_[:, 2], r_[:, 1], r_[:, 2], -r_[:, 0], -r_[:, 1], r_[:, 0]
+            E3 = torch.eye(3, device=self.dev)
+            W = E3 / m_o[:, None, None] - X @ Ii @ X
+            g = DT_PHYS * (cs + DT_PHYS * ks)
+            F = torch.linalg.solve(E3 + g[:, None, None] * W, (F + DT_PHYS * ks[:, None] * (v_lip - v_anc))[:, :, None]).squeeze(-1)
         F = F * torch.clamp((F_MAX * p["fmax_mult"])[:, None] / F.norm(dim=1, keepdim=True).clamp(min=1e-6), max=1.0)
         t_al = kw[:, None] * torch.cross(n_w, -axis, dim=-1) - cw[:, None] * ov[:, 3:]
+        if SUC_IMPLICIT:
+            t_al = torch.linalg.solve(E3 + (DT_PHYS * (cw + DT_PHYS * kw))[:, None, None] * Ii, t_al[:, :, None]).squeeze(-1)
         m = self.latched[:, None].float()
         self.bf[self.ar, bi] = torch.cat([F, torch.cross(anchor - op, F, dim=-1) + t_al], 1) * m
         self.bf[:, self.b_tip] = torch.cat([-F, torch.cross(lip - tip, -F, dim=-1) - t_al], 1) * m

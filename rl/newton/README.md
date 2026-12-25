@@ -18,7 +18,7 @@ Suction-cup pick & place, wrist RGB only. Three networks plus controller code; a
 |---|---|
 | original scenes, 1024 | 99.0 % |
 | varied scenes, 512 (standing bottles have a neck and cap; books / tiles on edge are not targets) | 96.9 % |
-| standing bottles with a neck and cap, 152 | 78 % |
+| standing bottles with a neck and cap, 132, after the suction and valve fixes (end of this file; the two rows above are from before them) | 88 % |
 
     CLUTTER_DIVERSE=1 $PY stack_failures.py 256 971,972 recover   # varied scenes
     $PY stack_failures.py 256 951,952,953,954 recover             # original scenes
@@ -733,3 +733,19 @@ for the 15 mm lip, not reliable; lying on the broad side it seals over +-16 x 12
 | original, 1024 | 98.8 % | **99.0 %** | 6 / 4 (no real difference) |
 
 Crushed objects: 1 -> 3 on the varied scenes, unchanged on the other two (1 and 4). Above 44 deg/s: 1 pick each on bottles and original, none on varied.
+
+### Two fixes: suction force and valve (2026-12-24)
+
+- **Simulation fault** (`clutter_env.py`): the suction spring was sized for the object's mass only. Standing bottles under 0.1 kg became unstable and were flung off the cup. The force is now
+  solved implicitly with the mass felt at the cup (`SUC_IMPLICIT=0` = old).
+- **Controller fault** (`recover.py`): the policy sometimes closed the valve in mid-air. After contact the valve now stays open until the cup is over the bin (`VALVE_RULE=0` = old).
+
+Same scenes with and without both fixes, simulation only, v3 networks:
+
+| Test | before | after | repaired / broken |
+|---|---|---|---|
+| bottles as targets where possible, 512 (seeds 7101, 7102) | 91.6 % | **94.1 %** | 15 / 2 |
+| of these, standing bottles, 132 | 104 | **116** | |
+| original, 1024 (seeds 7221-7224) | 98.0 % | 98.1 % | 2 / 1 (no real difference) |
+
+Standing-bottle results above this section were measured with the simulation fault and are too low. These seeds differ from those in the tables above, so compare only within a table.

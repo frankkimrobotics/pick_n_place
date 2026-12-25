@@ -5,11 +5,15 @@
           wrong 'nothing there' dropped a held object (65 of 1024 picks); now it is only carried back down and picked again
 States on top of ContactStop: 4 = going back"""
 import math
+import os
 import torch
-from batch_env import DT_DEC, EP_LEN
+from batch_env import BIN_HALF, DT_DEC, EP_LEN
 from clutter_env import DQ_ACT, NJ
 from clutter_scene import TIP_R
 from contact_stop import ContactStop
+
+
+VALVE_RULE = os.environ.get("VALVE_RULE", "1") == "1"  # after contact the valve stays open until the cup is over the bin (0 = as up to 2026-12-24)
 
 
 class Recover(ContactStop):
@@ -93,6 +97,9 @@ class Recover(ContactStop):
                     v = torch.cat([0.05 * u, torch.full((e.n, 1), 0.04, device=e.dev)], 1)
                     a = torch.where(away[:, None], self.cart(v, axis, e.kin.jacobian(fk), 1.0), a)
                     a[:, 5] = torch.where(away, self.dir * self.rate, a[:, 5])
+        if VALVE_RULE:  # the policy sometimes closes the valve in mid-air while lifting a tall object
+            away = (self.state >= 2) & ((tcp[:, :2] - e.bin_xy).abs().max(1).values > BIN_HALF)
+            a = a.clone(); a[:, 6] = torch.where(away, torch.ones_like(a[:, 6]), a[:, 6])
         return a
 
     def cart(self, vel, axis, J, valve):
