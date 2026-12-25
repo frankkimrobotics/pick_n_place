@@ -8,7 +8,7 @@ import wrist_servo as W
 torch.cuda.set_per_process_memory_fraction(0.3)
 N = 64; torch.manual_seed(5)
 env = ClutterEnv(N, seed=55, cameras=dict(wrist=CAM_WRIST, zed=CAM_ZED)); dev = env.dev
-net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / "wrist_servo_v3.pt")); net.eval()
+net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / "wrist_servo_v4.pt")); net.eval()
 font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 22)
 with torch.no_grad():
     sn, cs, ws, act = W.make(env, net)

@@ -6,6 +6,7 @@ import json, sys, time
 from pathlib import Path
 import torch, torch.nn as nn, torch.nn.functional as F
 import os
+if os.environ.get("CLUTTER_IRREGULAR") == "1": import irregular_env  # noqa: E402
 if os.environ.get("CLUTTER_DIVERSE") == "1": import diverse_env  # noqa: E402  varied scenes, adds object slots; must come first
 from clutter_env import CAM_WRIST, TYPE_NAMES, ClutterEnv
 from distill_clutter_student import LowNet, Senses
@@ -93,6 +94,7 @@ if __name__ == "__main__":
     n, steps = int(sys.argv[1]) if len(sys.argv) > 1 else 24000, int(sys.argv[2]) if len(sys.argv) > 2 else 1500
     torch.cuda.set_per_process_memory_fraction(0.4); torch.backends.cudnn.benchmark = True; torch.manual_seed(1); t0 = time.time()
     if os.environ.get("CLUTTER_DIVERSE") == "1": ClutterEnv = diverse_env.DiverseEnv
+    if os.environ.get("CLUTTER_IRREGULAR") == "1": ClutterEnv = irregular_env.IrregularEnv
     env = ClutterEnv(256, seed=61, cameras=dict(wrist=CAM_WRIST)); held = collect(env, 3000); print("held-out", round(time.time() - t0), flush=True)
     env.g.manual_seed(777); D = collect(env, n); print("frames", len(D[0]), "holding", float(D[1].mean()), round(time.time() - t0), "s", flush=True)
     net = HoldNet().to(env.dev).to(memory_format=torch.channels_last); opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=1e-3, fused=True); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3, total_steps=steps)

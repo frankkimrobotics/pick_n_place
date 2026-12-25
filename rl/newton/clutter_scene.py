@@ -58,6 +58,9 @@ if os.environ.get("CLUTTER_DIVERSE") == "1":  # diverse_env.py: 8 more object ty
         dict(name="ball_small", geom=SPH, lo=(0.012,), hi=(0.024,), mass=(0.01, 0.06), rgba="0.85 0.40 0.20 1"),
         dict(name="pill", geom=CAP, lo=(0.012, 0.015), hi=(0.020, 0.045), mass=(0.02, 0.10), rgba="0.90 0.60 0.70 1"),
     ]
+if os.environ.get("CLUTTER_IRREGULAR") == "1":  # irregular_env.py: one slot built from parts (mugs, L-shapes, ...); shape per world from irregular_geom.py
+    SLOTS += [dict(name="odd", odd=True, geom=BOX, lo=(0.030, 0.030, 0.012), hi=(0.050, 0.050, 0.020), mass=(0.04, 0.35), rgba="0.55 0.55 0.60 1")]
+STAVES = 12  # a tube = this many flat boxes in a ring (a mesh would be filled in by its convex hull)
 NECK_R, NECK_HL = (0.0125, 0.019), (0.012, 0.022)  # m, bottle cap radius and half length of neck + cap. ASSUMED: common caps are 28 and 38 mm wide
 K = len(SLOTS)
 # can rim: a raised ring on the lid. The mesh is unit-sized and rides the cylinder's per-world scale (r, r, half length):
@@ -142,6 +145,9 @@ def clutter_xml(cfg):
                      f'mass="0"/>')
         if s.get("neck"):  # neck + cap in one, sized per world in clutter_env
             extra = f'<geom name="g_{s["name"]}_neck" type="cylinder" size="0.015 0.016" pos="0 0 {sz[1] + 0.016}" rgba="0.9 0.9 0.9 1" mass="0"{roll}/>'
+        if s.get("odd"):  # second box, cylinder, staves; sized and placed per world
+            extra = '<geom name="g_odd_b1" type="box" size="0.001 0.001 0.001" mass="0"/><geom name="g_odd_c" type="cylinder" size="0.001 0.001" mass="0"/>'
+            extra += "".join(f'<geom name="g_odd_s{j}" type="box" size="0.001 0.001 0.001" mass="0"/>' for j in range(STAVES))
         bodies.append(
             f'<body name="{s["name"]}" pos="{PARK[0] + 0.25 * i} {PARK[1]} 0.1"><freejoint name="{s["name"]}_free"/>'
             f'<geom name="g_{s["name"]}" type="{gt}" size="{" ".join(f"{v:.4f}" for v in sz)}" rgba="{s["rgba"]}" mass="{m:.4f}"{roll}/>'

@@ -14,6 +14,7 @@ import argparse, json, math, time
 from pathlib import Path
 import torch, torch.nn as nn, torch.nn.functional as F
 import os
+if os.environ.get("CLUTTER_IRREGULAR") == "1": import irregular_env  # noqa: E402
 if os.environ.get("CLUTTER_DIVERSE") == "1": import diverse_env  # noqa: E402  varied scenes, adds object slots; must come first
 from clutter_env import CAM_WRIST, NJ, ClutterEnv, quat_to_mat
 from contact_stop import ContactStop
@@ -169,6 +170,7 @@ def make(env, net=None, mode="net", stop=ContactStop, **kw):
 def collect(env, frames, net=None):
     sn, cs, ws, act = make(env, net, "net" if net else "teach")
     sn.cue_err_fn = cue_error(env, 0.030, 0.020)
+    if hasattr(env, "cue_fn"): sn.cue_err_fn = env.cue_fn(sn.cue_err_fn)  # irregular objects: the cue points at the visible centre
     D, n = [], 0
     env.reset(torch.ones(env.n, dtype=torch.bool, device=env.dev))
     env.t[:] = 0
@@ -228,6 +230,7 @@ if __name__ == "__main__":
     torch.backends.cudnn.benchmark = True
     t0 = time.time(); say = lambda s: print(f"[{time.time() - t0:.0f} s] {s}", flush=True)
     if os.environ.get("CLUTTER_DIVERSE") == "1": ClutterEnv = diverse_env.DiverseEnv
+    if os.environ.get("CLUTTER_IRREGULAR") == "1": ClutterEnv = irregular_env.IrregularEnv
     env = ClutterEnv(256, seed=31, cameras=dict(wrist=CAM_WRIST))
     held = collect(env, min(6000, a.frames)); say("held-out frames")
     D = collect(env, a.frames); say(f"round 1: {len(D[0])} frames, {torch.cuda.max_memory_allocated() / 2**30:.0f} GB")

@@ -3,27 +3,30 @@
 Scene and limits come from `frankkimrobotics/pick_n_place` (cloned at `~/src/frankkimrobotics/pick_n_place`, not modified).
 Python: `$PY` = the python of a Newton 1.9 environment (Newton 1.9.0, warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), `LD_PRELOAD` unset.
 
-## Best model (2026-12-24)
+## Best model (2026-12-25)
 
-Suction-cup pick & place, wrist RGB only. Three networks plus controller code; all results are simulation only, it has not run on the real arm.
+Suction-cup pick & place, wrist RGB only. All results are simulation only, it has not run on the real arm.
 
 | Part | File |
 |---|---|
 | policy (student s5c, no image input) | `s5c_student_low.pt` |
-| wrist camera steering, 10 Hz | `wrist_servo_v3.pt`, `wrist_servo.py` |
+| wrist camera steering, 10 Hz | `wrist_servo_v4.pt`, `wrist_servo.py` |
 | "is the object on the cup?" check | `hold_check_v3.pt`, `hold_check.py` |
 | contact stop from joint torques, recovery | `contact_stop.py`, `recover.py` |
+| Q-learning correction of the carry | `rq0.pt`, `residual_q.py` |
+| lift rule: over the bin wall, not through it | `lift_rule.py` |
 
-| Test (first episodes, everything randomised, up to 30 mm sideways / 20 mm height error) | Placed |
+| Test (first episodes, everything randomised, up to 30 mm sideways / 20 mm height error), 512 each | Placed |
 |---|---|
-| original scenes, 1024 | 99.0 % |
-| varied scenes, 512 (standing bottles have a neck and cap; books / tiles on edge are not targets) | 96.9 % |
-| standing bottles with a neck and cap, 132, after the suction and valve fixes (end of this file; the two rows above are from before them) | 88 % |
+| original scenes | 98.8 % |
+| varied scenes | 96.7 % |
+| varied scenes, bottles as targets where possible | 96.9 % |
+| irregular objects as targets where possible | 85.2 % |
 
-    CLUTTER_DIVERSE=1 $PY stack_failures.py 256 971,972 recover   # varied scenes
-    $PY stack_failures.py 256 951,952,953,954 recover             # original scenes
+    CLUTTER_DIVERSE=1 LIFT_RULE=1 $PY phase_gain.py 256 7501,7502 rq0   # varied scenes; `none` instead of rq0 = without the correction
+    LIFT_RULE=1 $PY phase_gain.py 256 7521,7522 rq0                     # original scenes
 
-Known limits: about 1 pick in 1000 goes above 44 deg/s (up to 47 deg/s seen with bottles); the vacuum force in the simulation (20 N) is above what a 15 mm lip can hold (~18 N).
+Known limits: a few picks go above 44 deg/s: 5 of 1,536 with correction and lift rule (up to 46.0 deg/s), 1 of 1,536 without them; up to 47 deg/s was seen earlier with bottles. The real arm needs its own speed limit; the vacuum force in the simulation (20 N) is above what a 15 mm lip can hold (~18 N).
 Real wrist camera: the networks expect the 58 deg vertical view of the D405 at 848x480, centre 640x480 cut out. Its own 640x480 mode sees about 63 deg (value of the fixed D405).
 
 The sections below are the history of the work, oldest first; the student exists since section 8. Result files (`*.npz`) and the box / soft-object scripts named in section 13 are not in the repository.
@@ -723,7 +726,7 @@ for the 15 mm lip, not reliable; lying on the broad side it seals over +-16 x 12
 
 ### v3 networks (2026-12-24)
 
-`wrist_servo_v3.pt` and `hold_check_v3.pt` were retrained on the corrected scenes (cylinders no longer sink, bottles with a neck and cap, a bottle as target in extra worlds: `BOTTLE_SHARE`). They are the DEFAULT now; the previous pair: `WRIST_NET=wrist_servo_div.pt HOLD_NET=hold_check_div.pt`. Same scenes for both pairs, simulation only:
+`wrist_servo_v3.pt` and `hold_check_v3.pt` were retrained on the corrected scenes (cylinders no longer sink, bottles with a neck and cap, a bottle as target in extra worlds: `BOTTLE_SHARE`). They were the default until v4 (next sections); the previous pair: `WRIST_NET=wrist_servo_div.pt HOLD_NET=hold_check_div.pt`. Same scenes for both pairs, simulation only:
 
 | Test | previous | v3 | repaired / broken |
 |---|---|---|---|
@@ -749,3 +752,47 @@ Same scenes with and without both fixes, simulation only, v3 networks:
 | original, 1024 (seeds 7221-7224) | 98.0 % | 98.1 % | 2 / 1 (no real difference) |
 
 Standing-bottle results above this section were measured with the simulation fault and are too low. These seeds differ from those in the tables above, so compare only within a table.
+
+### v4 wrist network: irregular objects (2026-12-25)
+
+`irregular_env.py` adds seven families: L, T and step shapes, mugs, rings, boxes with a handle, boxes with a heavy lump (sizes ASSUMED). `wrist_servo_v4.pt` aims at the best place to seal instead of the
+centre of the top face. Same scenes, without correction and lift rule, simulation only:
+
+| Test | v3 | v4 | repaired / broken |
+|---|---|---|---|
+| irregular targets, 471 | 74.7 % | **83.0 %** | 48 / 9 |
+| varied, 512 | 95.5 % | 94.7 % | 8 / 12 |
+| bottles, 512 | 94.3 % | 93.8 % | 4 / 7 |
+| original, 512 | 98.1 % | 98.5 % | 8 / 4 |
+
+With perfect aim the irregular targets reach 94.5 %. v4 is the DEFAULT now (`WRIST_NET=wrist_servo_v3.pt` = previous).
+
+### Q-learning correction and lift rule (2026-12-25)
+
+- `rq0.pt` (`residual_q.py`): bounded correction (at most 20 % of full command) of the joint commands from contact to release, trained with Q-learning, with the frozen controller and wrist network v3.
+- `lift_rule.py` (`LIFT_RULE=1`): raises the object above the bin wall before it crosses, from the height felt at contact. Nothing is trained. `Z_CAP` and `SIDE` are ASSUMED.
+
+Same fresh scenes for all columns, wrist network v4, simulation only (`lift_rule_results.json`):
+
+| | controller | + correction | + correction + lift rule |
+|---|---|---|---|
+| original, 512 | 98.8 % | 98.8 % | 98.8 % |
+| varied, 512 | 94.9 % | 96.7 % | 96.7 % |
+| bottles, 512 | 94.5 % | 97.1 % | 96.9 % |
+| all 1,536 | 96.1 % | 97.5 % | **97.5 %** |
+| irregular targets, 512 | 84.0 % | not tested | 85.2 % |
+| below the wall top at the wall (upright objects) | 76-85 % | 36-49 % | **3-10 %** |
+| tilted more than 30 deg in the carry (upright objects) | 36-57 % | 17-23 % | **1-2 %** |
+| carry time | 4.8-4.9 s | 4.1 s | 4.4-4.6 s |
+
+Correction + lift rule against the controller: 27 picks repaired, 6 broken (p = 0.0003). The lift rule itself does not change success (6 / 7) and costs 0.3-0.5 s.
+Targets: a carry of 3.8 s is NOT met. Original scenes 98.8 % is just met here, but was missed in the first test of the correction (98.4 %, 1,024 picks, without lift rule).
+Crushed boxes in the original scenes 1 / 3 / 4: too few to tell.
+
+### Isaac Lab 3.1 (2026-12-25)
+
+`isaaclab_port/` runs the original scene in Isaac Lab 3.1 with the Newton solver: same results and speed as here (see its README). No wrist camera, varied or irregular scenes there yet.
+
+### Videos of picks
+
+    CLUTTER_DIVERSE=1 CLUTTER_IRREGULAR=1 ODD_SHARE=0.35 BOTTLE_SHARE=0.1 RQ=rq0 LIFT=1 TEN=1 $PY render_picks.py OUTDIR 128 7611   # ten successful picks of ten different objects

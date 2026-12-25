@@ -12,7 +12,7 @@ import numpy as np, torch, warp as wp
 import clutter_env as CE
 from clutter_env import ClutterEnv, quat_mul, quat_rot, quat_to_mat
 from clutter_scene import SLOTS, K
-assert K == 16, "import diverse_env before clutter_env / clutter_scene"
+assert K in (16, 17), "import diverse_env before clutter_env / clutter_scene"
 CE.LIGHT_DR.update(elev=(20.0, 88.0), intensity=(0.35, 1.9), ambient=(0.3, 2.2), tint=(0.8, 1.2)); CE.LIGHT_GROUPS = 8
 D, NPAT = 64, 56  # texels per edge of a repeating texture cube; patterns
 
@@ -45,6 +45,7 @@ def bank(dev, seed=5):
 class DiverseEnv(ClutterEnv):
     diverse = True
     n_present = (1, 12)
+    no_bear, s_part, i_part = False, None, None  # irregular_env.py: slot nothing is stacked on, its extra shapes, its slot number
     only_slot = None  # tests: this object is the target whenever it can be
     bottle_share = float(os.environ.get('BOTTLE_SHARE', 0))  # training only: in this share of the worlds the bottle is the target whenever it can be
 
@@ -64,7 +65,7 @@ class DiverseEnv(ClutterEnv):
         ok = torch.zeros_like(present); up, cov = torch.zeros_like(present), torch.zeros_like(present); base = torch.zeros(k, K, device=self.dev)
         for i in order:
             d = (xy - xy[:, i:i + 1]).norm(dim=-1) - brad - brad[:, i:i + 1]; ok[:, i] = present[:, i] & ((d > 0.002) | ~ok).all(1)
-        half = size[..., :2].min(-1).values; can_bear = self.is_box.expand(k, K) & ~self.can_crush & (half > 0.02)
+        half = size[..., :2].min(-1).values; can_bear = self.is_box.expand(k, K) & ~self.can_crush & ~torch.as_tensor(self.no_bear, device=self.dev) & (half > 0.02)
         for _ in range(2):
             want = self._rand(k) < 0.45; lo = torch.where(ok & can_bear & ~up & ~cov, self._rand(k, K), torch.full((k, K), -1.0, device=self.dev)); vl, l = lo.max(1); ar = torch.arange(k, device=self.dev)
             fits = (brad < 1.1 * half[ar, l][:, None]) & ~lying & ~self.is_sph & (self.neck[mask][..., 1] == 0) & ~cov & ~up & (zc + size[ar, l, 2][:, None] < 0.10); fits[ar, l] = False  # top of the pile below 0.20 m
@@ -112,6 +113,7 @@ class DiverseEnv(ClutterEnv):
         ray = wp.to_torch(c["rays"]).reshape(-1, H, W, 2, 3)[0, :, :, 1]; yy, xx = torch.meshgrid(torch.linspace(-1, 1, H, device=self.dev), torch.linspace(-1, 1, W, device=self.dev), indexing="ij"); r2 = (xx**2 + yy**2)[None, ..., None] / 2; L = self.look
         # pose of the frame each texture is fixed to: objects ride with their body, table and bin with the world
         pos, rot = torch.zeros(self.n, self.ns, 3, device=self.dev), torch.eye(3, device=self.dev).repeat(self.n, self.ns, 1, 1); o = bq[:, self.b_obj]; pos[:, self.s_obj], rot[:, self.s_obj] = o[..., :3], quat_to_mat(o[..., 3:]); pos[:, self.s_bin, :2] = self.bin_xy[:, None]
+        if self.s_part is not None: pos[:, self.s_part], rot[:, self.s_part] = pos[:, self.s_obj[self.i_part]][:, None], rot[:, self.s_obj[self.i_part]][:, None]
         for gi, li in enumerate(self.light):
             g, sel = c["grp"][gi], self.group_idx[gi]; m = len(sel); g["X"].copy_(X[sel])
             if "dep" not in g: g["dep"] = ren.allocate_image_depth(m, W, H)

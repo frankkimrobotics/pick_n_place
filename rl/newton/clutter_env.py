@@ -93,12 +93,9 @@ class ClutterEnv:
         n, dev = nworld, self.dev
         T = lambda a, dt=torch.float32: torch.tensor(np.asarray(a), dtype=dt, device=dev)
 
-        one = newton.ModelBuilder()
-        newton.solvers.SolverMuJoCo.register_custom_attributes(one)
-        one.add_mjcf(xml, enable_self_collisions=True, collapse_fixed_joints=False)
-        make_colliders_visible(one)
-        names = [lab.split("/")[-1] for lab in one.body_label]
-        snames = [lab.split("/")[-1] for lab in one.shape_label]
+        self._build(xml, nworld, device, njmax, nconmax)
+        names = [lab.split("/")[-1] for lab in self.model.body_label[:len(self.model.body_label) // n]]
+        snames = [lab.split("/")[-1] for lab in self.model.shape_label[:len(self.model.shape_label) // n]]
         self.nb, self.ns = len(names), len(snames)
         self.b_tcp, self.b_tip = names.index("tcp"), names.index("plunger_tip")
         self.b_obj = T([names.index(s["name"]) for s in SLOTS], torch.long)
@@ -106,18 +103,7 @@ class ClutterEnv:
         self.s_rim = snames.index("g_can_rim")
         self.s_table = T([snames.index("table")], torch.long)
         self.s_bin = T([snames.index(g) for g in ("box_floor", "box_xm", "box_xp", "box_ym", "box_yp")], torch.long)
-        assert self.b_obj[0] == self.b_tip + 2 and bool((self.b_obj[1:] - self.b_obj[:-1] == 1).all())
-        for d in range(NJ):
-            one.joint_target_ke[d] = one.joint_target_kd[d] = 0.0
-            one.joint_target_mode[d] = int(newton.JointTargetMode.NONE)
-        b = newton.ModelBuilder()
-        b.replicate(one, nworld, spacing=(0.0, 0.0, 0.0))
-        self.model = b.finalize(device=device)
-        # several contact points per pair. With the default (one), cylinders sank into the table: pucks 10 mm, lying bottles 6, lying
-        # cylinders 3, cans 2 (found 2026-12-24; every result before that has it). Boxes, balls and capsules were never affected
-        self.solver = newton.solvers.SolverMuJoCo(self.model, njmax=njmax, nconmax=nconmax, enable_multiccd=True)
-        self.state, self.control = self.model.state(), self.model.control()
-        newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, self.state)
+        assert bool((self.b_obj[1:] - self.b_obj[:-1] == 1).all())
         self.jq = wp.to_torch(self.state.joint_q).view(n, -1)  # (N, 7 + 7K): arm 6, plunger, objects (pos, quat xyzw)
         self.jqd = wp.to_torch(self.state.joint_qd).view(n, -1)  # (N, 7 + 6K)
         assert self.jq.shape[1] == NQ_ARM + 7 * K
@@ -202,13 +188,37 @@ class ClutterEnv:
         self._st.update(min_wall=torch.full((), 9.0, device=dev), min_static=torch.full((), 9.0, device=dev))
         self._ez = T([0.0, 0.0, 1.0])
         self.ar = torch.arange(n, device=dev)
-        with wp.ScopedCapture() as cap:
-            self.solver.step(self.state, self.state, self.control, None, DT_PHYS)
-        self._graph = cap.graph
+        self._capture()
         self.cams = {}
         if cameras:
             self._init_cameras(cameras)
         self.reset(torch.ones(n, dtype=torch.bool, device=dev))
+
+    def _build(self, xml, nworld, device, njmax, nconmax):
+        """model, solver, state and control. isaaclab_port/lab_env.py replaces this and _phys_step"""
+        one = newton.ModelBuilder()
+        newton.solvers.SolverMuJoCo.register_custom_attributes(one)
+        one.add_mjcf(xml, enable_self_collisions=True, collapse_fixed_joints=False)
+        make_colliders_visible(one)
+        for d in range(NJ):
+            one.joint_target_ke[d] = one.joint_target_kd[d] = 0.0
+            one.joint_target_mode[d] = int(newton.JointTargetMode.NONE)
+        b = newton.ModelBuilder()
+        b.replicate(one, nworld, spacing=(0.0, 0.0, 0.0))
+        self.model = b.finalize(device=device)
+        # several contact points per pair. With the default (one), cylinders sank into the table: pucks 10 mm, lying bottles 6, lying
+        # cylinders 3, cans 2 (found 2026-12-24; every result before that has it). Boxes, balls and capsules were never affected
+        self.solver = newton.solvers.SolverMuJoCo(self.model, njmax=njmax, nconmax=nconmax, enable_multiccd=True)
+        self.state, self.control = self.model.state(), self.model.control()
+        newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, self.state)
+
+    def _capture(self):
+        with wp.ScopedCapture() as cap:
+            self.solver.step(self.state, self.state, self.control, None, DT_PHYS)
+        self._graph = cap.graph
+
+    def _phys_step(self):
+        wp.capture_launch(self._graph)
 
     @property
     def stats(self):
@@ -701,7 +711,7 @@ class ClutterEnv:
                 self.grav_avg += self.bias[:, :NJ] / (TICKS * SUB)
                 self.state.clear_forces()
                 self._suction_wrench()
-                wp.capture_launch(self._graph)
+                self._phys_step()
             self._st["ticks"] += self.n
             qd_now = self.jqd[:, :NJ].abs().max(1).values
             self._st["max_qd"] = torch.maximum(self._st["max_qd"], qd_now.max())

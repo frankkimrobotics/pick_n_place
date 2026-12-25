@@ -16,7 +16,7 @@ N, seeds, modes = int(sys.argv[1]), [int(s) for s in sys.argv[2].split(",")], sy
 DIV = os.environ.get("CLUTTER_DIVERSE") == "1"; TAG = os.environ.get("TAG", "")
 env = (diverse_env.DiverseEnv if DIV else ClutterEnv)(N, seed=seeds[0], cameras=dict(wrist=CAM_WRIST)); dev = env.dev
 if os.environ.get("ONLY"): env.only_slot = TYPE_NAMES.index(os.environ["ONLY"])  # e.g. ONLY=bottle
-net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / os.environ.get("WRIST_NET", "wrist_servo_v3.pt"))); net.eval()
+net = W.ServoNet().to(dev).to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / os.environ.get("WRIST_NET", "wrist_servo_v4.pt"))); net.eval()
 
 
 def report(R):

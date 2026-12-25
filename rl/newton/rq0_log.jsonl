@@ -1,0 +1,58 @@
+{"stage": "base", "placed": 0.9614, "carry_s": 4.7963, "total_s": 7.9057, "over44": 3, "crushed": 1, "gripped_but_failed": 51, "standing_bottle": [0.9417, 103], "args": {"tag": "rq0", "seed": 0, "nworld": 2048, "steps": 5000, "bound": 0.2, "updates": 4, "batch": 4096, "nstep": 3, "gamma": 0.99, "lr": 0.0003, "ring": 400, "warm": 300, "actor_from": 600, "time_cost": 0.05, "eval_every": 500, "mem": 0.4}, "min": 1.5}
+{"it": 400, "decisions": 819200, "train_ok": 0.9536, "q": 0.71, "y": 0.67, "loss": 0.09, "size": 0, "min": 5.5}
+{"it": 500, "decisions": 1024000, "train_ok": 0.9536, "q": 1.1, "y": 1.11, "loss": 0.0689, "size": 0, "min": 6.5}
+{"it": 600, "decisions": 1228800, "train_ok": 0.9566, "q": 1.4, "y": 1.39, "loss": 0.0453, "size": 0, "min": 7.6}
+{"it": 700, "decisions": 1433600, "train_ok": 0.954, "q": 1.81, "y": 1.82, "loss": 0.0349, "size": 0.583, "min": 8.7}
+{"it": 800, "decisions": 1638400, "train_ok": 0.9638, "q": 2.11, "y": 2.1, "loss": 0.0332, "size": 0.698, "min": 9.8}
+{"it": 900, "decisions": 1843200, "train_ok": 0.9648, "q": 2.29, "y": 2.32, "loss": 0.0344, "size": 0.65, "min": 10.9}
+{"it": 1000, "decisions": 2048000, "train_ok": 0.9644, "q": 2.48, "y": 2.47, "loss": 0.0381, "size": 0.665, "min": 11.9}
+{"stage": "dev", "it": 1000, "placed": 0.9761, "carry_s": 4.1036, "total_s": 7.2081, "over44": 3, "crushed": 2, "gripped_but_failed": 21, "standing_bottle": [0.932, 103], "repaired": 40, "broken": 10, "score": 0.99, "min": 13.4}
+{"it": 1100, "decisions": 2252800, "train_ok": 0.9969, "q": 2.77, "y": 2.73, "loss": 0.0472, "size": 0.693, "min": 14.4}
+{"it": 1200, "decisions": 2457600, "train_ok": 0.9669, "q": 2.98, "y": 2.97, "loss": 0.0541, "size": 0.703, "min": 15.5}
+{"it": 1300, "decisions": 2662400, "train_ok": 0.9679, "q": 2.98, "y": 2.95, "loss": 0.0508, "size": 0.714, "min": 16.6}
+{"it": 1400, "decisions": 2867200, "train_ok": 0.9698, "q": 2.87, "y": 2.89, "loss": 0.0306, "size": 0.724, "min": 17.7}
+{"it": 1500, "decisions": 3072000, "train_ok": 0.9666, "q": 2.99, "y": 2.97, "loss": 0.035, "size": 0.746, "min": 18.8}
+{"stage": "dev", "it": 1500, "placed": 0.979, "carry_s": 4.1028, "total_s": 7.2263, "over44": 3, "crushed": 0, "gripped_but_failed": 19, "standing_bottle": [0.9612, 103], "repaired": 44, "broken": 8, "score": 0.9929, "min": 20.2}
+{"it": 1600, "decisions": 3276800, "train_ok": 0.9964, "q": 2.86, "y": 2.87, "loss": 0.0361, "size": 0.754, "min": 21.3}
+{"it": 1700, "decisions": 3481600, "train_ok": 0.9733, "q": 3.0, "y": 3.01, "loss": 0.0488, "size": 0.751, "min": 22.4}
+{"it": 1800, "decisions": 3686400, "train_ok": 0.9708, "q": 2.98, "y": 2.98, "loss": 0.044, "size": 0.747, "min": 24.7}
+{"it": 1900, "decisions": 3891200, "train_ok": 0.9679, "q": 2.98, "y": 2.97, "loss": 0.0288, "size": 0.773, "min": 27.1}
+{"it": 2000, "decisions": 4096000, "train_ok": 0.977, "q": 2.97, "y": 2.94, "loss": 0.0256, "size": 0.761, "min": 29.5}
+{"stage": "dev", "it": 2000, "placed": 0.9775, "carry_s": 4.117, "total_s": 7.2462, "over44": 3, "crushed": 0, "gripped_but_failed": 20, "standing_bottle": [0.9612, 103], "repaired": 41, "broken": 8, "score": 0.9911, "min": 32.7}
+{"it": 2100, "decisions": 4300800, "train_ok": 0.9985, "q": 2.88, "y": 2.89, "loss": 0.0305, "size": 0.74, "min": 35.0}
+{"it": 2200, "decisions": 4505600, "train_ok": 0.9776, "q": 3.09, "y": 3.06, "loss": 0.04, "size": 0.784, "min": 37.5}
+{"it": 2300, "decisions": 4710400, "train_ok": 0.9695, "q": 3.03, "y": 3.01, "loss": 0.048, "size": 0.777, "min": 40.1}
+{"it": 2400, "decisions": 4915200, "train_ok": 0.9699, "q": 2.97, "y": 2.97, "loss": 0.0258, "size": 0.763, "min": 42.8}
+{"it": 2500, "decisions": 5120000, "train_ok": 0.9697, "q": 3.09, "y": 3.09, "loss": 0.0168, "size": 0.747, "min": 45.5}
+{"stage": "dev", "it": 2500, "placed": 0.9712, "carry_s": 4.0926, "total_s": 7.1988, "over44": 2, "crushed": 2, "gripped_but_failed": 30, "standing_bottle": [0.9612, 103], "repaired": 38, "broken": 18, "score": 0.9853, "min": 58.5}
+{"it": 2600, "decisions": 5324800, "train_ok": 0.9964, "q": 2.96, "y": 2.95, "loss": 0.0463, "size": 0.771, "min": 59.6}
+{"it": 2700, "decisions": 5529600, "train_ok": 0.9747, "q": 3.17, "y": 3.18, "loss": 0.0369, "size": 0.771, "min": 60.6}
+{"it": 2800, "decisions": 5734400, "train_ok": 0.9759, "q": 3.1, "y": 3.1, "loss": 0.032, "size": 0.768, "min": 61.7}
+{"it": 2900, "decisions": 5939200, "train_ok": 0.9717, "q": 3.1, "y": 3.11, "loss": 0.0198, "size": 0.758, "min": 62.8}
+{"it": 3000, "decisions": 6144000, "train_ok": 0.9739, "q": 2.98, "y": 2.97, "loss": 0.02, "size": 0.718, "min": 63.9}
+{"stage": "dev", "it": 3000, "placed": 0.9751, "carry_s": 4.0667, "total_s": 7.1783, "over44": 3, "crushed": 1, "gripped_but_failed": 24, "standing_bottle": [0.9612, 103], "repaired": 40, "broken": 12, "score": 0.9897, "min": 65.3}
+{"it": 3100, "decisions": 6348800, "train_ok": 0.9959, "q": 3.04, "y": 3.01, "loss": 0.037, "size": 0.79, "min": 66.4}
+{"it": 3200, "decisions": 6553600, "train_ok": 0.9746, "q": 3.1, "y": 3.07, "loss": 0.0444, "size": 0.788, "min": 67.5}
+{"it": 3300, "decisions": 6758400, "train_ok": 0.9743, "q": 3.13, "y": 3.1, "loss": 0.0356, "size": 0.774, "min": 68.6}
+{"it": 3400, "decisions": 6963200, "train_ok": 0.9704, "q": 3.18, "y": 3.18, "loss": 0.0169, "size": 0.807, "min": 69.7}
+{"it": 3500, "decisions": 7168000, "train_ok": 0.975, "q": 3.04, "y": 3.05, "loss": 0.012, "size": 0.774, "min": 70.8}
+{"stage": "dev", "it": 3500, "placed": 0.9751, "carry_s": 4.0837, "total_s": 7.1846, "over44": 1, "crushed": 1, "gripped_but_failed": 23, "standing_bottle": [0.9612, 103], "repaired": 36, "broken": 8, "score": 0.9894, "min": 72.3}
+{"it": 3600, "decisions": 7372800, "train_ok": 0.9995, "q": 2.99, "y": 2.97, "loss": 0.0429, "size": 0.772, "min": 73.3}
+{"it": 3700, "decisions": 7577600, "train_ok": 0.9727, "q": 3.17, "y": 3.16, "loss": 0.0313, "size": 0.776, "min": 74.4}
+{"it": 3800, "decisions": 7782400, "train_ok": 0.9643, "q": 3.0, "y": 3.02, "loss": 0.0336, "size": 0.775, "min": 75.5}
+{"it": 3900, "decisions": 7987200, "train_ok": 0.9707, "q": 3.19, "y": 3.18, "loss": 0.025, "size": 0.773, "min": 76.6}
+{"it": 4000, "decisions": 8192000, "train_ok": 0.9759, "q": 3.06, "y": 3.05, "loss": 0.0245, "size": 0.752, "min": 77.7}
+{"stage": "dev", "it": 4000, "placed": 0.9795, "carry_s": 4.059, "total_s": 7.1729, "over44": 1, "crushed": 1, "gripped_but_failed": 16, "standing_bottle": [0.9612, 103], "repaired": 43, "broken": 6, "score": 0.9942, "min": 79.1}
+{"it": 4100, "decisions": 8396800, "train_ok": 0.9964, "q": 2.98, "y": 2.98, "loss": 0.0396, "size": 0.798, "min": 80.2}
+{"it": 4200, "decisions": 8601600, "train_ok": 0.9701, "q": 3.13, "y": 3.12, "loss": 0.0426, "size": 0.813, "min": 81.2}
+{"it": 4300, "decisions": 8806400, "train_ok": 0.9742, "q": 3.06, "y": 3.03, "loss": 0.0359, "size": 0.801, "min": 82.3}
+{"it": 4400, "decisions": 9011200, "train_ok": 0.9643, "q": 3.13, "y": 3.12, "loss": 0.0264, "size": 0.823, "min": 83.4}
+{"it": 4500, "decisions": 9216000, "train_ok": 0.9659, "q": 3.02, "y": 3.01, "loss": 0.0213, "size": 0.739, "min": 84.5}
+{"stage": "dev", "it": 4500, "placed": 0.978, "carry_s": 4.0924, "total_s": 7.2135, "over44": 2, "crushed": 2, "gripped_but_failed": 18, "standing_bottle": [0.9612, 103], "repaired": 40, "broken": 6, "score": 0.9921, "min": 85.9}
+{"it": 4600, "decisions": 9420800, "train_ok": 0.9975, "q": 3.0, "y": 2.98, "loss": 0.0338, "size": 0.828, "min": 87.0}
+{"it": 4700, "decisions": 9625600, "train_ok": 0.9804, "q": 3.0, "y": 2.99, "loss": 0.053, "size": 0.851, "min": 88.1}
+{"it": 4800, "decisions": 9830400, "train_ok": 0.9705, "q": 3.1, "y": 3.07, "loss": 0.0319, "size": 0.82, "min": 89.2}
+{"it": 4900, "decisions": 10035200, "train_ok": 0.9666, "q": 3.03, "y": 3.01, "loss": 0.0211, "size": 0.823, "min": 90.3}
+{"it": 5000, "decisions": 10240000, "train_ok": 0.9749, "q": 3.06, "y": 3.04, "loss": 0.0164, "size": 0.777, "min": 91.3}
+{"stage": "dev", "it": 5000, "placed": 0.9761, "carry_s": 4.0432, "total_s": 7.1443, "over44": 3, "crushed": 0, "gripped_but_failed": 21, "standing_bottle": [0.9612, 103], "repaired": 38, "broken": 8, "score": 0.9912, "min": 92.8}
+{"stage": "end", "best": [0.9942460000000001, 4000], "base": {"placed": 0.9614, "carry_s": 4.7963, "total_s": 7.9057, "over44": 3, "crushed": 1, "gripped_but_failed": 51, "standing_bottle": [0.9417, 103]}, "min": 92.8}

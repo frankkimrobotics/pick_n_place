@@ -8,7 +8,7 @@ import wrist_servo as W
 torch.cuda.set_per_process_memory_fraction(0.2)
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
 env = ClutterEnv(1, seed=3, cameras=dict(wrist=CAM_WRIST)); env.evaluating = True
-net = W.ServoNet().cuda().to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / "wrist_servo_v3.pt")); net.eval()
+net = W.ServoNet().cuda().to(memory_format=torch.channels_last); net.load_state_dict(torch.load(W.HERE / "wrist_servo_v4.pt")); net.eval()
 sn, cs, ws, act = W.make(env, net, "net")
 frame = env.render("wrist")[0].cpu().numpy(); buf = io.BytesIO(); Image.fromarray(frame).save(buf, "JPEG", quality=90); jpg = buf.getvalue(); dec = []
 def camera(_):
