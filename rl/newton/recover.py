@@ -17,8 +17,9 @@ VALVE_RULE = os.environ.get("VALVE_RULE", "1") == "1"  # after contact the valve
 
 
 class Recover(ContactStop):
-    def __init__(self, env, sn, act, held_fn=None, roll=True, max_retry=2, near=0.060, rate=8.0, h_lift=0.030, h_back=0.080, **kw):
+    def __init__(self, env, sn, act, held_fn=None, roll=True, max_retry=2, near=0.060, rate=8.0, h_lift=0.030, h_back=0.080, n_miss=3, **kw):
         super().__init__(env, sn, act, **kw)
+        self.n_miss = n_miss  # answers "nothing there" in a row before it goes back
         self.held_fn, self.roll, self.max_retry, self.near, self.rate, self.h_lift, self.h_back = held_fn, roll, max_retry, near, math.radians(rate) * DT_DEC / DQ_ACT, h_lift, h_back
         z = lambda t=torch.float32: torch.zeros(env.n, dtype=t, device=env.dev)
         self.n_try, self.still, self.zmin, self.idle, self.miss, self.back, self.clk, self.dir, self.prk, self.flee, self.restart = z(), z(), z(), z(), z(), z(), z(), z(), z(), z(), z(torch.bool)
@@ -48,7 +49,7 @@ class Recover(ContactStop):
             if self.held_fn is not None and bool(up.any()):
                 p = self.held_fn(up, h)
                 self.miss = torch.where(up & (p < 0.5), self.miss + 1, torch.zeros_like(self.miss))
-                nothing = self.miss >= 3
+                nothing = self.miss >= self.n_miss
             causes = torch.stack([stuck & (h >= 0.015), after & (self.idle >= 20), nothing, (s == 0) & (self.idle >= 45)], 1)
             go = causes.any(1) & (self.n_try < self.max_retry)
             self.why += (causes & go[:, None]).float()
@@ -98,9 +99,11 @@ class Recover(ContactStop):
                     a = torch.where(away[:, None], self.cart(v, axis, e.kin.jacobian(fk), 1.0), a)
                     a[:, 5] = torch.where(away, self.dir * self.rate, a[:, 5])
         if VALVE_RULE:  # the policy sometimes closes the valve in mid-air while lifting a tall object
-            away = (self.state >= 2) & ((tcp[:, :2] - e.bin_xy).abs().max(1).values > BIN_HALF)
+            away = (self.state >= 2) & self.outside(tcp)
             a = a.clone(); a[:, 6] = torch.where(away, torch.ones_like(a[:, 6]), a[:, 6])
         return a
+
+    def outside(self, tcp): return ((tcp[:, :2] - self.e.bin_xy).abs() > self.e.bin_half).any(1)  # where the valve may not open
 
     def cart(self, vel, axis, J, valve):
         """cup velocity -> joint action, tool kept vertical, J6 free"""

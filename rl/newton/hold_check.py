@@ -14,7 +14,7 @@ from recover import Recover
 from wrist_servo import HERE, Res, photometric
 
 
-RISE, RISE_MAX = 0.035, 0.18  # m above the first picture
+RISE, RISE_MAX = float(os.environ.get("HOLD_RISE", "0.035")), 0.18  # m above the first picture
 
 
 class HoldNet(nn.Module):
@@ -45,7 +45,7 @@ class Held:
         e = self.e; p = torch.ones(e.n, device=e.dev)
         go_on = up & (e.t == self.last + 1)  # the same lift as at the last decision
         self.has &= go_on; self.ok &= go_on
-        i = torch.where(self.ok)[0]
+        i = torch.where(self.ok)[0]; self.said = self.ok.clone()  # worlds with an answer in this decision
         if len(i): p[i] = torch.sigmoid(self.net(torch.cat([self.a[i], self.b[i]], -1))); self.pub.append(torch.stack([p[i], e.latched[i].float(), e.ever[i].float()], 1))
         new = up & ~self.has; self.ok = up & self.has & (h - self.h0 > RISE) & (h - self.h0 < RISE_MAX)
         if bool((new | self.ok).any()):
@@ -97,6 +97,8 @@ if __name__ == "__main__":
     if os.environ.get("CLUTTER_IRREGULAR") == "1": ClutterEnv = irregular_env.IrregularEnv
     env = ClutterEnv(256, seed=61, cameras=dict(wrist=CAM_WRIST)); held = collect(env, 3000); print("held-out", round(time.time() - t0), flush=True)
     env.g.manual_seed(777); D = collect(env, n); print("frames", len(D[0]), "holding", float(D[1].mean()), round(time.time() - t0), "s", flush=True)
+    for f in os.environ.get("HOLD_OLD", "").split():  # earlier networks on the same held-out pictures
+        o = HoldNet().to(env.dev).to(memory_format=torch.channels_last); o.load_state_dict(torch.load(HERE / f)); o.eval(); print(f, json.dumps(test(o, held)), flush=True)
     net = HoldNet().to(env.dev).to(memory_format=torch.channels_last); opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=1e-3, fused=True); sch = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3, total_steps=steps)
     for s in range(steps):
         i = torch.randint(len(D[0]), (256,), device=env.dev); l = F.binary_cross_entropy_with_logits(net(twin(D[0][i])), D[1][i] * 0.98 + 0.01)
@@ -106,4 +108,4 @@ if __name__ == "__main__":
     from PIL import Image
     import numpy as np
     idx = torch.cat([torch.where(held[1] > .5)[0][::150][:4], torch.where(held[1] < .5)[0][::150][:4]]); im = held[0][idx][..., 3:].cpu().numpy()
-    Image.fromarray(np.concatenate([np.concatenate(im[:4], 1), np.concatenate(im[4:], 1)], 0)).save("/tmp/claude-1000/s/745633179787/scratchpad/held.png")
+    if os.environ.get("HOLD_PNG"): Image.fromarray(np.concatenate([np.concatenate(im[:4], 1), np.concatenate(im[4:], 1)], 0)).save(os.environ["HOLD_PNG"])

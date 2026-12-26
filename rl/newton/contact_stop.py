@@ -53,7 +53,7 @@ class ContactStop:
         tcp, axis, fk = e.kin.tcp(q)
         J = e.kin.jacobian(fk)
         # mean of the ~10 torque readings of the last decision (100 Hz feedback), each with the noise the student gets
-        r = e.res_avg + torch.randn(e.n, NJ, device=e.dev) * TAU_NOISE / math.sqrt(10) - e.grav_avg * self.gm
+        r = e.res_avg + torch.randn(e.n, NJ, device=e.dev) * TAU_NOISE * getattr(e, "tau_mult", 1.0) / math.sqrt(10) - e.grav_avg * self.gm
         d = sn.cue - tcp
         h, xy = tcp[:, 2] - sn.cue[:, 2] - TIP_R, d[:, :2].norm(dim=1)
         # ---- approach -> creep

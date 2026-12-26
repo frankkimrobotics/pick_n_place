@@ -3,9 +3,39 @@
 Scene and limits come from `frankkimrobotics/pick_n_place` (cloned at `~/src/frankkimrobotics/pick_n_place`, not modified).
 Python: `$PY` = the python of a Newton 1.9 environment (Newton 1.9.0, warp 1.20.1, mujoco-warp 4.1.0, torch 2.14.1+cu130), `LD_PRELOAD` unset.
 
-## Best model (2026-12-25)
+## Best model (2026-12-26): one network for the whole run
 
-Suction-cup pick & place, wrist RGB only. All results are simulation only, it has not run on the real arm.
+Any start pose -> object -> box -> next object. **Simulation only: this network has not run on the real arm.**
+
+| Part | File |
+|---|---|
+| policy: one GRU network, 69 inputs -> 6 joint commands, valve, phase (0.7 M weights) | `onef3.pt`, `one_full.py` |
+| wrist camera steering, 10 Hz | `wrist_servo_v4.pt`, `wrist_servo.py` |
+| "is the object on the cup?" check | `hold_check_v3.pt`, `hold_check.py` |
+| scenes for whole runs, and the rule-based teacher | `full_run.py` (with `recover.py`, `contact_stop.py`) |
+| test with rendered pictures / without | `cam_run_test.py` / `fresh_test.py` |
+| Q-learning over the whole run: tried, not better, not used | `full_q.py` |
+
+![Architecture](policy_architecture.png)
+
+Same new scenes for both networks, varied scenes, start poses and boxes:
+
+| Test | Network before (`onef0`, not in the repository) | `onef3` |
+|---|---|---|
+| with the camera networks on rendered pictures, 557 / 571 picks | 93.0 % placed, 36 timeouts, 2 crushed | **95.4 %**, 19 timeouts, 3 crushed |
+| without pictures (camera errors simulated), about 4,200 picks each | 96.3 %, 146 timeouts, 8 crushed | 97.0 %, 122 timeouts, 6 crushed |
+| time until placed, with cameras | 11.0 s | 11.0 s |
+
+    CLUTTER_DIVERSE=1 $PY cam_run_test.py 96 31401 net:onef3.pt   # 96 arms, rendered pictures
+    CLUTTER_DIVERSE=1 $PY fresh_test.py 88501 net:onef3.pt        # no pictures
+
+Rules that stay outside the network: the safety filter (speed, acceleration, joint limits, walls, mast). Objects closer than 0.26 m to the base are not
+in the scenes; whoever runs this has to refuse them, because joint 3 reaches its limit there. These figures cannot be compared with the table below: the
+task there is one pick from a fixed start pose with a different box.
+
+## Earlier model (2026-12-25): one pick from a fixed start pose, with rules around the network
+
+Suction-cup pick & place, wrist RGB only. All results in this README are from simulation.
 
 | Part | File |
 |---|---|

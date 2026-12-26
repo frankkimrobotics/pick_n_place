@@ -1,0 +1,28 @@
+{"it": 10, "loss": 0.10471, "own": 0.9, "min": 2.7}
+{"it": 20, "loss": 0.08672, "own": 0.9, "min": 5.4}
+{"it": 30, "loss": 0.08303, "own": 0.9, "min": 8.2}
+{"it": 40, "loss": 0.08735, "own": 0.9, "min": 11.1}
+{"it": 40, "net": {"picks": 4338, "placed": 0.9661, "gripped": 0.9756, "sec": 10.66, "per_min": 4.09, "old_pose": 0.9725, "over_box": 0.9605, "anywhere": 0.9727, "next_object": 0.9641, "real_box": 0.9675, "far_y": 0.9167, "over44": 0, "crushed": 2, "dropped": 0, "timeout": 144}, "min": 13.9}
+{"it": 50, "loss": 0.07803, "own": 0.9, "min": 16.5}
+{"it": 60, "loss": 0.07777, "own": 0.9, "min": 19.3}
+{"it": 70, "loss": 0.08171, "own": 0.9, "min": 22.1}
+{"it": 80, "loss": 0.07244, "own": 0.9, "min": 24.9}
+{"it": 80, "net": {"picks": 4272, "placed": 0.9703, "gripped": 0.9843, "sec": 10.75, "per_min": 4.05, "old_pose": 0.9913, "over_box": 0.9624, "anywhere": 0.975, "next_object": 0.9657, "real_box": 0.9759, "far_y": 0.9268, "over44": 0, "crushed": 10, "dropped": 0, "timeout": 117}, "min": 27.7}
+{"it": 90, "loss": 0.07335, "own": 0.9, "min": 30.3}
+{"it": 100, "loss": 0.07384, "own": 0.9, "min": 33.1}
+{"it": 110, "loss": 0.07157, "own": 0.9, "min": 35.9}
+{"it": 120, "loss": 0.06919, "own": 0.9, "min": 38.7}
+{"it": 120, "net": {"picks": 4220, "placed": 0.9732, "gripped": 0.9839, "sec": 10.86, "per_min": 4.01, "old_pose": 0.9949, "over_box": 0.9664, "anywhere": 0.9781, "next_object": 0.9677, "real_box": 0.976, "far_y": 0.9353, "over44": 0, "crushed": 5, "dropped": 0, "timeout": 107}, "min": 41.5}
+{"it": 130, "loss": 0.06901, "own": 0.9, "min": 44.1}
+{"it": 140, "loss": 0.07164, "own": 0.9, "min": 46.9}
+{"it": 150, "loss": 0.06707, "own": 0.9, "min": 49.7}
+{"it": 160, "loss": 0.0669, "own": 0.9, "min": 52.5}
+{"it": 160, "net": {"picks": 4160, "placed": 0.9712, "gripped": 0.9827, "sec": 10.96, "per_min": 3.95, "old_pose": 0.9896, "over_box": 0.958, "anywhere": 0.9818, "next_object": 0.9672, "real_box": 0.9737, "far_y": 0.9278, "over44": 0, "crushed": 1, "dropped": 0, "timeout": 118}, "min": 55.3}
+{"it": 170, "loss": 0.06784, "own": 0.9, "min": 57.9}
+{"it": 180, "loss": 0.06896, "own": 0.9, "min": 60.7}
+{"it": 190, "loss": 0.06727, "own": 0.9, "min": 63.5}
+{"it": 200, "loss": 0.0642, "own": 0.9, "min": 66.3}
+{"it": 200, "net": {"picks": 4240, "placed": 0.9731, "gripped": 0.984, "sec": 10.83, "per_min": 4.03, "old_pose": 0.9914, "over_box": 0.9621, "anywhere": 0.9843, "next_object": 0.968, "real_box": 0.9761, "far_y": 0.9377, "over44": 0, "crushed": 2, "dropped": 0, "timeout": 111}, "min": 69.2}
+{"it": 210, "loss": 0.06599, "own": 0.9, "min": 71.8}
+{"it": 220, "loss": 0.06624, "own": 0.9, "min": 74.5}
+{"done": 222, "best": 0.9732, "min": 75.1}

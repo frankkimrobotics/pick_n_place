@@ -127,8 +127,8 @@ class Senses:
         tcp, axis, _ = e.kin.tcp(prop[:, :6])  # forward kinematics of the ENCODER reading
         # joint torque feedback, as the real drives stream it (the repo confirms contact on the J2 / J3 torque rise,
         # contact_detector.py). Reading noise TAU_NOISE is ASSUMED.
-        tau = e.jf[:, :6] + torch.randn(e.n, 6, device=e.dev) * TAU_NOISE
-        out = [prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.bin_xy - tcp[:, :2], tau / 10.0]
+        tau = e.jf[:, :6] + torch.randn(e.n, 6, device=e.dev) * TAU_NOISE * getattr(e, "tau_mult", 1.0)
+        out = [prop, self.cue, (e.t[:, None] / EP_LEN).float(), tcp, axis, self.cue - tcp, e.goal_xy - tcp[:, :2], tau / 10.0]
         if self.tau_hist:  # newest first; a second call within the same decision replaces the newest entry, it does not shift
             moved = (e.t != self.last_t)[:, None, None]
             self.hist = torch.where(moved, torch.roll(self.hist, 1, 1), self.hist)

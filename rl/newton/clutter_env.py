@@ -180,6 +180,10 @@ class ClutterEnv:
         self.suction, self.t, self.prev_a = z(n), torch.zeros(n, dtype=torch.long, device=dev), z(n, ACT)
         self.phi, self.blocked, self.tip_prev, self.x_max = z(n), z(n), z(n, 3), z(n)
         self.bin_xy = T(BIN_XY).repeat(n, 1)  # (N,2) place goal
+        self.goal_xy = self.bin_xy  # what the controller is told; full_run.py keeps it apart from the true centre
+        self.bin_half, self.bin_top = torch.full((n, 2), BIN_HALF, device=dev), torch.full((n,), BIN_WALL_TOP, device=dev)  # inner half sizes, wall height
+        self.ep_len = EP_LEN  # decisions until the time limit
+        self.bin_z = 0.10  # an object lower than this between the walls is in the box
         self.m_xf = wp.to_torch(M.shape_transform).view(n, self.ns, 7)
         self.bin_xf0 = self.m_xf[0, self.s_bin, :2].clone()
         self.kin_bin0 = self.kin.bin_c.clone()  # (4,3) nominal wall centres for the safety filter
@@ -351,7 +355,7 @@ class ClutterEnv:
         d = self.obj_p[..., :2] - self.bin_xy[:, None]
         # between the walls and well below their top (0.30 m). Until 2026-12-24 this asked for 30 mm to the wall: balls and capsules
         # that rolled against it counted as dropped (35 of 38 'drops')
-        self.in_bin_all = (d.abs().max(-1).values < BIN_HALF) & (self.obj_p[..., 2] < 0.10)
+        self.in_bin_all = (d.abs() < self.bin_half[:, None]).all(-1) & (self.obj_p[..., 2] < self.bin_z)
         self.in_bin = g(self.in_bin_all)
 
     # ------------------------------------------------------------------------------------------------ reset + DR
@@ -362,6 +366,7 @@ class ClutterEnv:
         dev = self.dev
         q0 = torch.tensor(B.Q_START, dtype=torch.float32, device=dev) + (self._rand(k, NJ) - 0.5) * np.radians(8.0)
         self._sample_dr(mask, k)
+        q0 = self._start(mask, k, q0)
         size = self.size[mask]  # (k,K,3)
         # ---- which objects are on the table
         npres = torch.randint(self.n_present[0], self.n_present[1] + 1, (k,), device=dev, generator=self.g)
@@ -386,9 +391,9 @@ class ClutterEnv:
                 dist = torch.where(present[:, None, pj], dist, torch.full_like(dist, 9.0)).min(-1).values
                 # prefer tight but non-overlapping spots: clutter, not a grid
                 score = torch.where(dist > 0.004, -dist, dist - 9.0)
-                best = score.argmax(1)
+                best = self._spot(mask, cand, brad[:, i], score).argmax(1)
             else:
-                best = torch.zeros(k, dtype=torch.long, device=dev)
+                best = self._spot(mask, cand, brad[:, i], torch.zeros(k, 24, device=dev)).argmax(1)
             xy[:, i] = cand[torch.arange(k, device=dev), best]
             placed.append(i)
         base = torch.zeros(k, K, device=dev)
@@ -441,6 +446,11 @@ class ClutterEnv:
         self._measure()
         self.tip_prev[mask] = self.tcp[mask]
         self.phi[mask] = self._potential()[mask]
+
+    # hooks, see full_run.py
+    def _start(self, mask, k, q0): return q0  # arm pose at the start
+    def _spot(self, mask, cand, brad, score): return score  # score of the places an object may stand
+    def _end(self, done, info): self.reset(done)
 
     def _sample_dr(self, mask, k):
         for name, (nom, lo, hi, _, _) in DR_TABLE.items():
@@ -745,7 +755,7 @@ class ClutterEnv:
         dropped = self.ever & ~self.latched & ~self.in_bin & (self.o_p[:, 2] < 0.06) & (speed < 0.2)
         off = (self.o_p[:, 2] < -0.05) | (self.o_p[:, :2].abs().max(1).values > 1.0)
         r = r + 10.0 * success.float() - 3.0 * (dropped | off | crushed).float()
-        timeout = self.t >= EP_LEN
+        timeout = self.t >= self.ep_len
         fail = dropped | off | crushed
         done = success | fail | timeout
         info = dict(success=success, sealed=self.ever.clone(), timeout=timeout & ~(success | fail), dropped=(dropped | off) & ~crushed,
@@ -755,7 +765,7 @@ class ClutterEnv:
                     q_start=self.q_start.clone(), q_seal=self.q_seal.clone(), q_rel=self.q_rel.clone())
         self.prev_a = a.clone()
         self.a2, self.a1 = self.a1, a.clone()
-        self.reset(done)
+        self._end(done, info)
         return r, done, info
 
     # ------------------------------------------------------------------------------------------------ observations
@@ -802,7 +812,7 @@ class ClutterEnv:
         q_true = torch.where((self.p["prop_age"] > 0.5)[:, None], self.q_prev, self.jq[:, :NJ])
         q = self._enc(q_true)
         qd = (self.jq[:, :NJ] - self.q_prev) / DT_CMD
-        return torch.cat([q, qd, self.q_cmd - q, self.suction[:, None], self.a1, self.bin_xy], 1)
+        return torch.cat([q, qd, self.q_cmd - q, self.suction[:, None], self.a1, self.goal_xy], 1)
 
     # ------------------------------------------------------------------------------------------------ cameras
     def _init_cameras(self, cameras):

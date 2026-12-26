@@ -12,7 +12,9 @@ import wrist_servo as W
 from hold_check import Held, HoldNet
 from recover import Recover
 LIFT = os.environ.get("LIFT_RULE", "0") == "1"
-if LIFT: import lift_rule
+SMOOTH = os.environ.get("SMOOTH", "")  # cap:slew:react of lift_rule.Smooth
+RETRY = {k: (int if k in ("max_retry", "n_miss") else float)(v) for k, v in (q.split("=") for q in os.environ.get("RETRY", "").split(",") if q)}  # settings of recover.Recover, e.g. max_retry=5,n_miss=2
+if LIFT or SMOOTH: import lift_rule
 
 CH = ("latched", "suction", "valve_cmd", "state", "tries", "gap_mm", "obj_x", "obj_y", "obj_z", "lip_x", "lip_y", "lip_z", "blocked", "qd", "to_bin", "tilt", "held_slot")
 
@@ -32,7 +34,7 @@ if __name__ == "__main__":
     @torch.no_grad()
     def run(seed, swap):
         env.g.manual_seed(seed); torch.manual_seed(seed); env.reset_stats()
-        sn, cs, ws, act = W.make(env, net, "net", Recover, held_fn=Held(env, hn)); sn.cue_err_fn = env.cue_fn(W.cue_error(env, .030, .020)) if irr else W.cue_error(env, .030, .020)
+        sn, cs, ws, act = W.make(env, net, "net", Recover, held_fn=Held(env, hn), **RETRY); sm = lift_rule.Smooth(cs, *map(float, SMOOTH.split(":"))) if SMOOTH else None; sn.cue_err_fn = env.cue_fn(W.cue_error(env, .030, .020)) if irr else W.cue_error(env, .030, .020)
         env.reset(torch.ones(N, dtype=torch.bool, device=dev)); env.resample_lights(); env.evaluating = True
         o = {k: torch.zeros(N, device=dev) for k in keys + ("vmax",)}; o |= dict(target=env.target.clone(), lying=env.lying[env.ar, env.target].clone(), mass=env.mass[env.ar, env.target].clone(), size=env.size[env.ar, env.target].clone(), bin=env.bin_xy.clone())
         if irr: o |= dict(kind=env.odd("kind").clone(), com_mm=env.odd("com").clone(), pt=env.odd("pt").clone(), cen=env.odd("cen").clone(), parts=env.odd("parts").clone(), seal_l=torch.full((N, 3), float("nan"), device=dev), peeled=torch.zeros(N, device=dev))
@@ -43,6 +45,7 @@ if __name__ == "__main__":
             if swap in RES: RQ, m = RES[swap]; a = RQ.apply(a, m(RQ.actor_obs(sn, cs, a)) * RQ.gate(cs)[:, None], m)
             if swap in ("carry", "both"): a = torch.where(env.latched[:, None], expert_action(env, perceived=False), a)
             if LIFT: a, _ = lift_rule.lift(cs, a)
+            if sm: a = sm(a)
             h = env.held; b = env.bq[env.ar, env.b_obj[h]]; anchor = b[:, :3] + quat_rot(b[:, 3:], env.anchor_l)
             row = [env.latched, env.suction, a[:, 6], cs.state, cs.n_try, 1e3 * (env.lip - anchor).norm(dim=1), *b[:, :3].T, *env.lip.T, env.blocked, torch.rad2deg(env.jqd[:, :6].abs().max(1).values), (b[:, :2] - env.bin_xy).norm(dim=1), quat_rot(b[:, 3:], env.normal_l)[:, 2], h]
             T[i] = torch.where(first[:, None], T[i], torch.stack([r.float() for r in row], 1))
